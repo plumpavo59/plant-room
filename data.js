@@ -74,18 +74,21 @@ export async function upload(id,photo) {
 }
 export async function removeLocalPhoto(id) {
   if (!hosted&&!pagesEdition) await browserPhoto('delete',id);
-  const url=photoURLs.get(id);
-  if(url) URL.revokeObjectURL(url);
-  photoURLs.delete(id);
+  for(const key of [id,'preview:'+id]) {
+    const url=photoURLs.get(key);
+    if(url) URL.revokeObjectURL(url);
+    photoURLs.delete(key);
+  }
 }
 const photoURLs=new Map();
-export async function photoURL(id) {
+export async function photoURL(id,thumbnail=false) {
   if (hosted) return './api/photo/' + id;
-  if (!photoURLs.has(id)) {
-    const blob=await photoBlob(id);
-    if (blob) photoURLs.set(id,URL.createObjectURL(blob));
+  const key=pagesEdition&&thumbnail?'preview:'+id:id;
+  if (!photoURLs.has(key)) {
+    const blob=await photoBlob(id,thumbnail);
+    if (blob) photoURLs.set(key,URL.createObjectURL(blob));
   }
-  return photoURLs.get(id);
+  return photoURLs.get(key);
 }
 export async function writePhoto(item,blob) {
   const data=await new Promise((resolve,reject)=>{
@@ -96,10 +99,10 @@ export async function writePhoto(item,blob) {
   });
   return (await rpc('upload',{item,image:data})).state;
 }
-export async function photoBlob(id) {
+export async function photoBlob(id,thumbnail=false) {
   if(pagesEdition){
-    const {image}=await rpc('photo',{id});
-    return new Blob([Uint8Array.from(atob(image),c=>c.charCodeAt(0))],{type:'image/jpeg'});
+    const {image,mimeType}=await rpc('photo',{id,thumbnail});
+    return new Blob([Uint8Array.from(atob(image),c=>c.charCodeAt(0))],{type:/^image\/(jpeg|png|webp|gif)$/.test(mimeType)?mimeType:'image/jpeg'});
   }
   return hosted ? (await api('photo/'+id)).blob() : browserPhoto('get',id);
 }

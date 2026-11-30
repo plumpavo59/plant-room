@@ -83,15 +83,48 @@ function render(){
   <main class="main" id="main" tabindex="-1">${screen}</main></div></div>`;
   hydratePhotos(shell);
 }
+let photoObserver;
+const photoQueue=[];
+let activePhotoRequests=0;
+async function loadPhoto(img,thumbnail){
+  if(!img.isConnected)return;
+  try{
+    const url=await photoURL(img.dataset.photo,thumbnail);
+    if(!url||!img.isConnected)return;
+    img.src=url;
+    const fullSize=img.parentElement.querySelector('[data-full-size]');
+    if(fullSize){fullSize.href=url;fullSize.hidden=false;}
+  }catch{img.alt='Photo unavailable';}
+}
+function fillPhotoQueue(){
+  while(activePhotoRequests<3&&photoQueue.length){
+    const img=photoQueue.shift();
+    if(!img.isConnected)continue;
+    activePhotoRequests++;
+    loadPhoto(img,true).finally(()=>{
+      activePhotoRequests--;
+      fillPhotoQueue();
+    });
+  }
+}
 function hydratePhotos(container){
-  container.querySelectorAll('img[data-photo]').forEach(async img=>{
-    try {
-      const url=await photoURL(img.dataset.photo);
-      if (url && img.isConnected) img.src=url;
-    } catch {
-      img.alt='Photo unavailable';
-    }
-  });
+  if(container===shell){
+    photoObserver?.disconnect();
+    photoQueue.length=0;
+  }
+  const thumbnails=container.querySelectorAll('img[data-preview]');
+  if(thumbnails.length){
+    photoObserver=new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        if(!entry.isIntersecting)continue;
+        photoObserver.unobserve(entry.target);
+        photoQueue.push(entry.target);
+      }
+      fillPhotoQueue();
+    },{rootMargin:'160px'});
+    for(const img of thumbnails)photoObserver.observe(img);
+  }
+  container.querySelectorAll('img[data-photo]:not([data-preview])').forEach(img=>loadPhoto(img,false));
 }
 function overview(){
   const open=state.tasks.filter(t=>!t.done).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
@@ -218,7 +251,7 @@ function care(){
   <div class="panel">${tasks.map(t=>taskRow(t)).join('')||empty('No tasks to show','Add a care task to keep it on the list.')}</div>`;
 }
 function photoCard(p){
-  return `<article class="photo-card"><button type="button" class="photo-trigger" data-action="photo-edit" data-id="${esc(p.id)}" aria-label="Open photo ${esc(p.caption||dateLabel(photoTime(p)))}"><img data-photo="${esc(p.id)}" alt="${esc(p.caption||'Plant photo')}" loading="lazy"></button>
+  return `<article class="photo-card"><button type="button" class="photo-trigger" data-action="photo-edit" data-id="${esc(p.id)}" aria-label="Open photo ${esc(p.caption||dateLabel(photoTime(p)))}"><img data-photo="${esc(p.id)}" alt="${esc(p.caption||'Plant photo')}" loading="lazy" data-preview></button>
     <footer><strong>${esc(p.caption||'Plant photo')}</strong><div class="scientific">${esc(dateLabel(photoTime(p)))}</div><div class="photo-tags">
     ${p.tags.map(id=>plant(id)?`<a class="badge" href="${route('plant',id)}">${esc(plantName(id))}</a>`:'').join('')||badge('Untagged','historical')}</div></footer></article>`;
 }
@@ -369,7 +402,7 @@ function photoForm(p,plantId=''){
   let uploadedFile;
   const checks=state.plants.map(x=>`<label><input type="checkbox" name="tags" value="${esc(x.id)}" ${tags.includes(x.id)?'checked':''}>${esc(x.name)}</label>`).join('');
   editor(p?'Photo and plant tags':'Add photo',
-    (p?`<img class="photo-full" data-photo="${esc(id)}" alt="${esc(p.caption||'Plant photo')}">`:
+    (p?`<div><img class="photo-full" data-photo="${esc(id)}" alt="${esc(p.caption||'Plant photo')}"><a class="button subtle mini" data-full-size target="_blank" rel="noopener" hidden>Open full size</a></div>`:
       '<label>Image<input name="image" type="file" accept="image/*" required></label><p class="help">JPEG, PNG and WebP work across devices. The app saves a smaller copy for your gallery.</p>')+
     field('Caption','caption',p?.caption,'text',160)+field('Date taken','date',p?.date,'date')+
     `<fieldset><legend>Plant tags</legend><div class="tag-select">${checks||'<span class="help">Add a plant to use tags.</span>'}</div></fieldset>`,
