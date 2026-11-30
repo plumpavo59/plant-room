@@ -269,7 +269,7 @@ function select(label,name,values,current,required=false){
 }
 const plantOptions=()=>[['','Collection-wide'],...state.plants.map(p=>[p.id,p.name])];
 function editor(title,content,commit,remove){
-  if(!state||dialog.open) return;
+  if(dialog.open) return;
   previousFocus=document.activeElement;
   dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><button class="button icon-only" type="button" data-action="close" aria-label="Close">${icon('close',18)}</button></div>
   <form>${content}<p class="form-error" role="alert" hidden></p><div class="dialog-footer">${remove?btn('Remove','remove','','subtle'):''}
