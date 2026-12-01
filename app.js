@@ -1,7 +1,7 @@
-import {icon,plantArt} from './icons.js?v=1.3.0';
-import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.3.0';
-import {api,read,write,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto} from './data.js?v=1.3.0';
-import {pairing,PairingError,pairBrowser,clearPairing,rpc} from './pairing.js?v=1.3.0';
+import {icon,plantArt} from './icons.js?v=1.3.1';
+import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.3.1';
+import {api,read,write,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto} from './data.js?v=1.3.1';
+import {pairing,PairingError,lifeHqStorageKeys} from './pairing.js?v=1.3.1';
 
 const pages=[
   ['overview','Today','home'],['plants','My plants','leaf'],['pests','Pest control','bug'],
@@ -18,6 +18,7 @@ let state=null;
 let todoist=false;
 let todoistProject=defaultTodoistProject;
 let loadError='';
+let readGeneration=0;
 let mobileOpen=false;
 let archivePlants=false;
 let search='';
@@ -321,7 +322,8 @@ function settings(){
   <section class="panel">${section('Todoist','calendar')}<p class="lede">${todoist?'Direct sending is available for the Plants project. The two task lists track completion independently.':'Copy a care task from the Care plan and paste it into the Plants project. Direct sending requires a private Todoist API token configured on the host.'}</p><div class="tools">${(todoistProject?link('Open Plants in Todoist',todoistProject,'link','',true):'')}</div></section>
   <section class="panel">${section('Your data','box')}<p class="lede">${pagesEdition?'Records are stored in Google Sheets. Photos are stored in your private Drive folder.':hosted?'Plant records and photos are saved to your private Plant Room and are available on signed-in devices.':'Records and photos are stored in this browser. Export them before moving to another device.'}</p><div class="tools">${btn('Export records','export','upload')}${btn('Export photos with records','export-all','image')}</div><p class="help">Plant Room v${version}</p></section>
   ${pagesEdition?`<section class="panel">${section('Access','link')}
-  <div class="tools">${btn('Paired browsers','devices','link')}${btn('Forget this browser','forget','')}</div></section>`:''}</div>`;
+  <p class="lede">This device’s access is managed in Life HQ.</p>
+  <div class="tools">${link('Life HQ device settings','/life-hq/settings.html','link')}</div></section>`:''}</div>`;
 }
 
 const option=(value,label,current)=>`<option value="${esc(value)}" ${current===value?'selected':''}>${esc(label)}</option>`;
@@ -534,37 +536,14 @@ function pestCheckForm(check){
     },check&&removeRecord('pestChecks',id));
 }
 function pairingScreen(){
+  const connected=Boolean(pairing());
+  const message=loadError||(connected?'Opening your plants…':'Connect this device in Life HQ to open your plants.');
   return `<main class="pair-screen" id="main"><section class="panel pair-panel">
     <img src="./favicon.svg" alt="" width="52" height="52"><h1>Plant Room</h1>
-    <p>${loadError?esc(loadError):'Pair this browser to open your plants.'}</p>
-    <div class="tools">${btn('Pair browser','pair','link','primary')}${pairing()?btn('Try again','refresh','history'):''}</div>
+    <p role="status">${esc(message)}</p>
+    <div class="tools">${link('Open Life HQ','/life-hq/','link','primary')}
+    ${connected&&loadError?btn('Try again','refresh','history'):''}</div>
   </section></main>`;
-}
-function pairForm(){
-  editor('Pair this browser',
-    '<p class="help">Run Plant Room Apps Script’s pairNewBrowser function. Copy the full setup code from the execution log.</p>'+
-    field('Setup code','code','','password',700,true)+field('Browser name','label','','text',50,true),
-    async form=>{
-      const {code,label}=values(form,['code','label']);
-      await pairBrowser(code,label);
-      await openState();
-      return 'Browser paired';
-    });
-  dialog.querySelector('[type=submit]').textContent='Pair';
-}
-async function devices(){
-  const result=await rpc('devices');
-  editor('Paired browsers',
-    select('Revoke access for','id',result.devices.map(d=>[d.id,d.label+(d.current?' (this browser)':'')]),undefined,true),
-    async form=>{
-      const id=String(form.get('id'));
-      const device=result.devices.find(d=>d.id===id);
-      if(!device) throw new Error('Select a browser.');
-      await rpc('revoke',{id});
-      if(device.current){clearPairing();clearPhotoPreviews();state=null;loadError='';}
-      return 'Browser access removed';
-    });
-  dialog.querySelector('[type=submit]').textContent='Revoke access';
 }
 function download(filename,blob){
   const url=URL.createObjectURL(blob);
@@ -604,14 +583,32 @@ function copyTodoist(t){
   );
   dialog.querySelector('[type=submit]').textContent='Copy task';
 }
+function resetAccess(message=''){
+  readGeneration++;
+  state=null;
+  loadError=message;
+  clearPhotoPreviews();
+  if(dialog.open)dialog.close();
+  render();
+}
 async function openState(){
+  if(pagesEdition&&!pairing()){
+    resetAccess();
+    return;
+  }
+  const generation=++readGeneration;
   loadError='';
   try{
     const result=await read();
+    if(generation!==readGeneration)return;
     state=result.state;
     todoist=result.todoist;
     todoistProject=result.todoistProject??defaultTodoistProject;
-  }catch(error){if(error instanceof PairingError){clearPairing();clearPhotoPreviews();state=null;}loadError=error.message;}
+  }catch(error){
+    if(generation!==readGeneration)return;
+    if(error instanceof PairingError){resetAccess(error.message);return;}
+    loadError=error.message;
+  }
   render();
 }
 const actions={
@@ -620,8 +617,7 @@ const actions={
     shell.querySelector('.sidebar').classList.toggle('is-open',mobileOpen);
     el.setAttribute('aria-expanded',String(mobileOpen));
   },
-  refresh:openState,pair:pairForm,devices,
-  forget:()=>{clearPairing();clearPhotoPreviews();state=null;loadError='';render();},
+  refresh:openState,
   quick:quickForm,'pest-plan-edit':id=>pestPlanForm(find('pestPlan',id)),
   'pest-check-new':()=>pestCheckForm(),'pest-check-edit':id=>pestCheckForm(find('pestChecks',id)),
   'plant-new':()=>plantForm(), 'plant-edit':id=>plantForm(plant(id)),
@@ -676,7 +672,7 @@ const actions={
 };
 document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-action]');
-  if(!el||el.disabled||!actions[el.dataset.action]||(!state&&!['menu','refresh','pair','close'].includes(el.dataset.action)))return;
+  if(!el||el.disabled||!actions[el.dataset.action]||(!state&&!['menu','refresh','close'].includes(el.dataset.action)))return;
   if(el.tagName==='BUTTON')el.disabled=true;
   try{await actions[el.dataset.action](el.dataset.id||'',el);}
   catch(error){notify(error.message);}
@@ -715,16 +711,28 @@ shell.addEventListener('click',e=>{
 window.addEventListener('hashchange',enterPage);
 window.addEventListener('focus',async()=>{
   if(!state||dialog.open||saving)return;
+  const generation=readGeneration;
   try{
     const result=await read();
-    if(dialog.open||saving)return;
+    if(generation!==readGeneration||dialog.open||saving)return;
     if(JSON.stringify(result.state)!==JSON.stringify(state)||todoist!==result.todoist||todoistProject!==(result.todoistProject??defaultTodoistProject)){
       state=result.state;
       todoist=result.todoist;
       todoistProject=result.todoistProject??defaultTodoistProject;
       render();
     }
-  }catch(error){if(error instanceof PairingError){clearPairing();clearPhotoPreviews();state=null;loadError=error.message;render();}}
+  }catch(error){
+    if(generation===readGeneration&&error instanceof PairingError)resetAccess(error.message);
+  }
 });
+if(pagesEdition){
+  window.addEventListener('plant-room:access-lost',e=>resetAccess(e.detail));
+  window.addEventListener('storage',e=>{
+    if(e.key!==null&&!lifeHqStorageKeys.includes(e.key))return;
+    resetAccess();
+    if(pairing())openState();
+  });
+  window.addEventListener('pageshow',e=>{if(e.persisted)openState();});
+}
 render();
 openState();
