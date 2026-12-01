@@ -393,3 +393,32 @@ dialog.photo-editor[open]{display:grid;grid-template-rows:auto minmax(0,1fr);hei
 .issue-tags label{display:flex;align-items:center;gap:4px;font-size:13px;white-space:nowrap}
 .issue-tags input{accent-color:var(--green)}
 .photo-editor-preview video{display:block;width:100%;max-height:min(42vh,390px);background:#29231c;border-radius:9px}
+.gallery-options,.photo-batch-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gallery-options{justify-content:flex-end}
+.photo-batch-bar{position:sticky;top:0;z-index:2;margin-bottom:12px;padding:8px;
+ background:var(--paper);border:1px solid var(--line);border-radius:10px}
+.photo-batch-bar>[data-selected-total]{margin-right:auto;padding:0 3px;font-weight:700;font-size:13px}
+.photo-selected-mark{position:absolute;right:6px;top:6px;display:grid;place-items:center;width:24px;height:24px;
+ border-radius:50%;border:1px solid var(--muted);background:var(--paper);color:transparent}
+.photo-card[aria-pressed="true"]{outline:2px solid var(--green);outline-offset:-2px}
+.photo-card[aria-pressed="true"] .photo-selected-mark{background:var(--green);color:#fff;border-color:var(--green)}
+.potting-layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:start}
+.potting-stock dl{margin:0}
+.potting-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:start;
+ padding:10px 0;border-top:1px solid var(--line)}
+.potting-row dt{font-weight:650;overflow-wrap:anywhere}
+.potting-row dd{margin:0;overflow-wrap:anywhere}
+.potting-row small{display:block;color:var(--muted);margin-top:2px}
+.potting-row .button{margin-top:-4px}
+.stock-out{color:#8b3c31;font-weight:650}
+.potting-history{margin-top:14px}
+.potting-history summary{cursor:pointer;font-weight:700}
+.potting-history summary span{color:var(--muted);font-weight:400;margin-left:5px}
+@media(max-width:790px){
+ .potting-layout{grid-template-columns:1fr}
+}
+@media(max-width:500px){
+ .photo-batch-bar{gap:5px}
+ .photo-batch-bar .button.mini,.gallery-options .button.mini{min-height:42px}
+ .photo-batch-bar .button.primary{margin-left:auto}
+}

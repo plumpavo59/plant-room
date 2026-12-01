@@ -1,6 +1,6 @@
-import { hosted, pagesEdition } from './config.js?v=1.5.1';
+import { hosted, pagesEdition } from './config.js?v=1.6.0';
 const seed = {};
-import { rpc, pairing } from './pairing.js?v=1.5.1';
+import { rpc, pairing } from './pairing.js?v=1.6.0';
 
 
 const cacheKey = 'plant-room:1';
@@ -20,7 +20,11 @@ export async function api(path, options={}) {
   return response;
 }
 export async function read() {
-  if (pagesEdition) return rpc('state');
+  if (pagesEdition) {
+    const result=await rpc('state');
+    previewRows=result.previewRows??{};
+    return result;
+  }
   if (hosted) return (await api('state')).json();
   const saved = JSON.parse(localStorage.getItem(cacheKey) || 'null');
   return {state:saved || structuredClone(seed), todoist:false};
@@ -43,6 +47,25 @@ export async function write(state,change) {
   const updated = apply(current,change);
   localStorage.setItem(cacheKey,JSON.stringify(updated));
   return updated;
+}
+export async function retagPhotos(state,selection,plantId,mode){
+  const ids=new Map(selection.map(item=>[item.id,item.tags]));
+  let updated;
+  if(pagesEdition){
+    updated=(await rpc('photo-tags',{selection,plantId,mode})).photos;
+  }else{
+    const current=(await read()).state;
+    const photos=current.photos.filter(photo=>ids.has(photo.id));
+    if(photos.length!==ids.size||photos.some(photo=>JSON.stringify(photo.tags)!==JSON.stringify(ids.get(photo.id)))){
+      throw new Error('Plant tags changed elsewhere. Refresh the gallery and try again.');
+    }
+    state=current;
+    updated=photos.map(photo=>({id:photo.id,tags:mode==='replace'?[plantId]:[...new Set([...photo.tags,plantId])]}));
+  }
+  const tags=new Map(updated.map(photo=>[photo.id,photo.tags]));
+  const next={...state,photos:state.photos.map(photo=>tags.has(photo.id)?{...photo,tags:tags.get(photo.id)}:photo)};
+  if(!pagesEdition)localStorage.setItem(cacheKey,JSON.stringify(next));
+  return next;
 }
 function database() {
   browserDB ??= new Promise((resolve,reject)=>{
@@ -87,12 +110,20 @@ export async function removeLocalPhoto(id) {
 const photoURLs=new Map();
 const previewRequests=new Map();
 const previewCacheName='plant-room-private-previews-v1';
-const previewRetention=7*86400000;
+const previewRetention=30*86400000;
+const maxSavedPreviews=1000;
 let previewGeneration=0;
+let previewRows={};
+let previewAccess;
+let previewWrites=0;
 const previewRequest=id=>new URL('./.preview/'+encodeURIComponent(id),location.href).href;
-async function previewCacheAccess(){
+function previewCacheAccess(){
   const token=pairing();
   if(!token||!globalThis.caches||!globalThis.crypto?.subtle)return null;
+  if(previewAccess?.token!==token)previewAccess={token,result:openPreviewCache(token)};
+  return previewAccess.result;
+}
+async function openPreviewCache(token){
   try{
     const material=new TextEncoder().encode('Plant Room thumbnails '+token);
     const digest=await crypto.subtle.digest('SHA-256',material);
@@ -112,31 +143,38 @@ async function cachedPreview(access,id){
 }
 async function storePreviews(access,photos,generation){
   try{
-    for(const [id,photo] of photos){
+    await Promise.all(photos.map(async ([id,photo])=>{
       const iv=crypto.getRandomValues(new Uint8Array(12));
       const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},access.key,await photo.arrayBuffer());
       if(generation!==previewGeneration)return;
       await access.cache.put(previewRequest(id),new Response(new Blob([iv,bytes]),{
         headers:{'content-type':photo.type,'stored-at':String(Date.now())}
       }));
-    }
+    }));
+    if(generation!==previewGeneration)return;
+    previewWrites+=photos.length;
+    if(previewWrites<40)return;
+    previewWrites=0;
     const keys=await access.cache.keys();
-    await Promise.all(keys.slice(0,Math.max(0,keys.length-96)).map(key=>access.cache.delete(key)));
+    await Promise.all(keys.slice(0,Math.max(0,keys.length-maxSavedPreviews)).map(key=>access.cache.delete(key)));
   }catch{}
 }
-async function previewBatch(ids){
+async function previewBatch(ids,deliver){
   const generation=previewGeneration;
   const access=await previewCacheAccess();
-  const found=new Map(await Promise.all(ids.map(async id=>[id,await cachedPreview(access,id)])));
-  const missing=ids.filter(id=>!found.get(id));
-  if(!missing.length||generation!==previewGeneration)return found;
+  const missing=(await Promise.all(ids.map(async id=>{
+    const blob=await cachedPreview(access,id);
+    if(blob)deliver(id,blob);
+    return blob?null:id;
+  }))).filter(Boolean);
+  if(!missing.length||generation!==previewGeneration)return;
   try{
-    const {photos}=await rpc('photo-previews',{ids:missing});
+    const rows=Object.fromEntries(missing.filter(id=>previewRows[id]).map(id=>[id,previewRows[id]]));
+    const {photos}=await rpc('photo-previews',{ids:missing,rows});
     const updates=photos.map(photo=>[photo.id,photoBytes(photo)]);
-    for(const [id,blob] of updates)found.set(id,blob);
+    for(const [id,blob] of updates)deliver(id,blob);
     if(access&&generation===previewGeneration)void storePreviews(access,updates,generation);
   }catch{}
-  return found;
 }
 function photoURLFor(key,blob){
   if(!blob)return undefined;
@@ -155,29 +193,41 @@ export function clearPhotoPreviews(){
   for(const url of photoURLs.values())URL.revokeObjectURL(url);
   photoURLs.clear();
   previewRequests.clear();
+  previewAccess=undefined;
+  previewRows={};
+  previewWrites=0;
   previewGeneration++;
   if(pagesEdition&&globalThis.caches)void caches.delete(previewCacheName).catch(()=>{});
 }
-export async function photoPreviews(ids){
+export async function photoPreviews(ids,show){
   const unique=[...new Set(ids)];
   if(!pagesEdition){
-    const matches=await Promise.allSettled(unique.map(async id=>[id,await photoURL(id)]));
+    const matches=await Promise.allSettled(unique.map(async id=>{
+      const url=await photoURL(id);
+      if(url)show?.(id,url);
+      return [id,url];
+    }));
     return new Map(matches.filter(value=>value.status==='fulfilled').map(value=>value.value));
   }
   const needed=unique.filter(id=>!photoURLs.has('preview:'+id)&&!previewRequests.has(id));
   if(needed.length){
-    const batch=previewBatch(needed);
+    const generation=previewGeneration;
+    const resolvers=new Map();
     for(const id of needed){
-      const key='preview:'+id;
-      const pending=batch.then(result=>{
-        if(previewRequests.get(id)===pending)return photoURLFor(key,result.get(id));
-      }).finally(()=>{
+      const pending=new Promise(resolve=>resolvers.set(id,resolve)).finally(()=>{
         if(previewRequests.get(id)===pending)previewRequests.delete(id);
       });
       previewRequests.set(id,pending);
     }
+    void previewBatch(needed,(id,blob)=>{
+      if(generation===previewGeneration)resolvers.get(id)?.(photoURLFor('preview:'+id,blob));
+    }).catch(()=>{}).finally(()=>resolvers.forEach(resolve=>resolve()));
   }
-  const matches=await Promise.allSettled(unique.map(async id=>[id,photoURLs.get('preview:'+id)||await previewRequests.get(id)]));
+  const matches=await Promise.allSettled(unique.map(async id=>{
+    const url=photoURLs.get('preview:'+id)||await previewRequests.get(id);
+    if(url)show?.(id,url);
+    return [id,url];
+  }));
   return new Map(matches.filter(value=>value.status==='fulfilled').map(value=>value.value));
 }
 export async function photoURL(id,thumbnail=false){

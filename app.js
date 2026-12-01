@@ -1,12 +1,12 @@
-import {icon,plantArt,plantListIcon} from './icons.js?v=1.5.1';
-import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.5.1';
-import {api,read,write,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto,videoPlayback} from './data.js?v=1.5.1';
-import {pairing,PairingError,lifeHqStorageKeys} from './pairing.js?v=1.5.1';
+import {icon,plantArt,plantListIcon} from './icons.js?v=1.6.0';
+import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.6.0';
+import {api,read,write,retagPhotos,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto,videoPlayback} from './data.js?v=1.6.0';
+import {pairing,PairingError,lifeHqStorageKeys} from './pairing.js?v=1.6.0';
 
 const pages=[
   ['overview','Today','home'],['plants','My plants','leaf'],['pests','Pest control','bug'],
   ['care','Care tasks','calendar'],['history','History','history'],['photos','Photos','image'],
-  ['guides','Care guides','book'],['supplies','Supplies','box'],['mixes','Potting mixes','box'],['search','Search','search']
+  ['guides','Care guides','book'],['supplies','Supplies','box'],['potting','Potting','box'],['search','Search','search']
 ];
 const groups=['Houseplants','Succulents','Herbs','Propagation','Other'];
 const statuses=['Recorded','Doing well','To review','Recovering','Historical'];
@@ -35,6 +35,9 @@ let mediaFilter='';
 const mediaTags=['Thrips','Spider mites','Mealybugs','Pest signs','Leaf damage','Infestation'];
 let photoOrder='newest';
 let photoLimit=24;
+let selectingPhotos=false;
+let pastMixesOpen=false;
+const selectedPhotos=new Set();
 let careFilter='Open';
 let timer;
 let saving=false;
@@ -51,6 +54,7 @@ const photoTime=p=>p.date;
 const questionKinds=['Question','Reviewed question'];
 const isQuestion=r=>questionKinds.includes(r.kind);
 const isMix=r=>r.kind==='Potting mix';
+const pottingKind=s=>s?.id.match(/^potting-(ingredient|container)-/)?.[1];
 const lifeHq='/life-hq/';
 const backlogDone=i=>['Done','Archived'].includes(i.status);
 const sortPlants=(a,b)=>a.name.localeCompare(b.name,'en-GB');
@@ -84,6 +88,7 @@ function currentRoute(){
   const [key,id='']=location.hash.slice(1).split('/');
   let decoded='';
   try{decoded=decodeURIComponent(id);}catch{}
+  if(key==='mixes')return ['potting','history'];
   return [pages.some(p=>p[0]===key)||['plant','ideas','settings','notes'].includes(key)?key==='notes'?'history':key:'plants',decoded];
 }
 function notify(message){
@@ -94,13 +99,13 @@ function notify(message){
 function sidebar(page){
   const nav=(id,label,glyph)=>`<a class="nav-link" href="${route(id)}" ${page===id||(id==='plants'&&page==='plant')?'aria-current="page"':''}>${icon(glyph,19)}<span>${label}</span></a>`;
   return `<aside id="sidebar" class="sidebar${mobileOpen?' is-open':''}">${pagesEdition?`<a class="life-back" href="${lifeHq}">‹ Life HQ</a>`:''}<a class="brand" href="#plants"><img src="./favicon.svg" alt=""><strong>Plant Room</strong></a>
-  <nav aria-label="Plant Room">${[['plants','My plants','leaf'],['pests','Pest control','bug'],['photos','Photos','image'],['care','Care tasks','calendar']].map(args=>nav(...args)).join('')}</nav>
-  <nav class="side-footer" aria-label="Reference and settings">${nav('mixes','Potting mixes','box')}${nav('overview','Overview','home')}${nav('history','History','history')}${nav('ideas','Backlog','bulb')}${nav('settings','Settings','settings')}</nav></aside>`;
+  <nav aria-label="Plant Room">${[['plants','My plants','leaf'],['pests','Pest control','bug'],['photos','Photos','image'],['care','Care tasks','calendar'],['potting','Potting','box']].map(args=>nav(...args)).join('')}</nav>
+  <nav class="side-footer" aria-label="Reference and settings">${nav('overview','Overview','home')}${nav('history','History','history')}${nav('ideas','Backlog','bulb')}${nav('settings','Settings','settings')}</nav></aside>`;
 }
 function render(){
   const [page,id]=currentRoute();
   const label=page==='plant'?(plant(id)?.name||'Plant profile'):pages.find(x=>x[0]===page)?.[1]??(page==='ideas'?'Backlog':'Settings');
-  const screen = state ? ({overview,plants,plant:id=>plants(id),pests:pestPage,history:id=>recordPage(id==='pests'),care,photos,guides,supplies,ideas,settings,mixes,search:searchPage}[page])(id) : openingPage(page);
+  const screen = state ? ({overview,plants,plant:id=>plants(id),pests:pestPage,history:id=>recordPage(id==='pests'),care,photos,guides,supplies,ideas,settings,potting,search:searchPage}[page])(id) : openingPage(page);
   const plantWorkspace=state&&(page==='plant'||page==='plants');
   const routeKey=route(page,id);
   const oldMain=shell.querySelector('#main');
@@ -118,6 +123,7 @@ function render(){
   if(detail)detail.scrollTop=detailOffset;
   shell.querySelector('#main').scrollTop=mainOffset;
   hydratePhotos(shell);
+  updatePhotoSelection();
 }
 shell.addEventListener('submit',event=>{
   if(!event.target.matches('.global-search'))return;
@@ -135,11 +141,11 @@ function showPreview(img,url){
 }
 function fillPhotoQueue(){
   while(previewBatches<2&&photoQueue.length){
-    const nodes=photoQueue.splice(0,6).filter(img=>img.isConnected);
+    const nodes=photoQueue.splice(0,16).filter(img=>img.isConnected);
     if(!nodes.length)continue;
     previewBatches++;
-    photoPreviews(nodes.map(img=>img.dataset.photo)).then(urls=>{
-      for(const img of nodes)showPreview(img,urls.get(img.dataset.photo));
+    photoPreviews(nodes.map(img=>img.dataset.photo),(id,url)=>{
+      for(const img of nodes)if(img.dataset.photo===id)showPreview(img,url);
     }).finally(()=>{
       previewBatches--;
       fillPhotoQueue();
@@ -352,8 +358,10 @@ function care(){
 function photoCard(p){
   const date=dateLabel(photoTime(p));
   const video=p.mediaType==='video';
-  return `<button type="button" class="photo-card${video?' video-card':''}" data-action="photo-edit" data-id="${esc(p.id)}" aria-label="${esc('Open '+(video?'video':'photo')+(date?' from '+date:''))}">
-    ${photoTile(p.id)}${video?'<span class="video-flag">▶ Video</span>':''}
+  const action=selectingPhotos?'photo-select':'photo-edit';
+  const selected=selectedPhotos.has(p.id);
+  return `<button type="button" class="photo-card${video?' video-card':''}" data-action="${action}" data-id="${esc(p.id)}" aria-label="${esc((selectingPhotos?'Select ':'Open ')+(video?'video':'photo')+(date?' from '+date:''))}" ${selectingPhotos?`aria-pressed="${selected}"`:''}>
+    ${photoTile(p.id)}${video?'<span class="video-flag">▶ Video</span>':''}${selectingPhotos?`<span class="photo-selected-mark">${icon('check',15)}</span>`:''}
     ${date?`<time datetime="${esc(p.date)}">${esc(date)}</time>`:'<span class="undated">Date unknown</span>'}
     ${p.issues?.length?`<span class="media-tags">${p.issues.map(tag=>badge(tag,'peach')).join('')}</span>`:''}</button>`;
 }
@@ -365,9 +373,42 @@ function gallery(images,plantId=''){
   });
   const shown=sorted.slice(0,photoLimit);
   return `<div class="photo-controls"><span>${images.length} ${images.length===1?'item':'items'}</span>
-    <label><span class="sr-only">Sort photos</span><select data-filter="photo-order">${option('newest','Newest first',photoOrder)}${option('oldest','Oldest first',photoOrder)}</select></label></div>
+    <div class="gallery-options"><label><span class="sr-only">Sort photos</span><select data-filter="photo-order">${option('newest','Newest first',photoOrder)}${option('oldest','Oldest first',photoOrder)}</select></label>
+    ${!hosted&&!selectingPhotos?btn('Select','photo-select-start','','mini'):''}</div></div>
+    ${selectingPhotos?`<div class="photo-batch-bar">
+      <span data-selected-total role="status">${selectedPhotos.size} selected</span>
+      ${btn('Select shown','photo-select-shown','','mini')}${btn('Cancel','photo-select-cancel','','mini')}
+      ${btn('Tag selected','photo-tag-selected','','primary mini')}</div>`:''}
     <div class="photo-grid" data-gallery-plant="${esc(plantId)}">${shown.map(photoCard).join('')}</div>
     ${images.length>shown.length?`<div class="tools">${btn('Show more photos','more-photos','','mini')}</div>`:''}`;
+}
+function updatePhotoSelection(){
+  const total=shell.querySelector('[data-selected-total]');
+  if(!total)return;
+  total.textContent=selectedPhotos.size+' selected';
+  shell.querySelector('[data-action="photo-tag-selected"]').disabled=!selectedPhotos.size;
+  for(const item of shell.querySelectorAll('[data-action="photo-select"]')){
+    item.setAttribute('aria-pressed',String(selectedPhotos.has(item.dataset.id)));
+  }
+}
+function resetPhotoSelection(){
+  selectingPhotos=false;
+  selectedPhotos.clear();
+}
+function batchTagForm(){
+  const selection=state.photos.filter(item=>selectedPhotos.has(item.id)).map(({id,tags})=>({id,tags}));
+  if(!selection.length)return;
+  const options=[['','Choose a plant'],...[...state.plants].sort(sortPlants).map(p=>[p.id,p.name])];
+  editor('Tag '+selection.length+' selected '+(selection.length===1?'item':'items'),
+    select('Plant','plantId',options,'',true)+select('Plant tags','mode',[
+      ['replace','Set this as the only plant'],['add','Add this plant to existing tags']
+    ],'replace'),async form=>{
+      const plantId=String(form.get('plantId')||'');
+      const mode=String(form.get('mode')||'');
+      state=await retagPhotos(state,selection,plantId,mode);
+      resetPhotoSelection();
+      return selection.length+' '+(selection.length===1?'item':'items')+' tagged for '+plantName(plantId)+'.';
+    });
 }
 function photos(){
   const images=state.photos.filter(p=>(!photoFilter||(photoFilter==='untagged'?!p.tags.length:p.tags.includes(photoFilter)))&&
@@ -393,12 +434,20 @@ function guides(){
 }
 function supplies(){
   return pageIntro('Supplies','Keep a note of what you have and what you need to buy.',btn('Add supply','supply-new','plus','primary'))+
-    `<section class="panel">${state.supplies.map(s=>`<div class="plain-row"><span class="icon-box">${icon('box',18)}</span><div class="row-copy"><strong>${esc(s.name)}</strong><small>${esc([s.status,s.notes].filter(Boolean).join(' · '))}</small></div>${btn('Edit','supply-edit','','subtle mini',s.id)}</div>`).join('')||empty('No supplies recorded')}</section>`;
+    `<section class="panel">${state.supplies.filter(s=>!pottingKind(s)).map(s=>`<div class="plain-row"><span class="icon-box">${icon('box',18)}</span><div class="row-copy"><strong>${esc(s.name)}</strong><small>${esc([s.status,s.notes].filter(Boolean).join(' · '))}</small></div>${btn('Edit','supply-edit','','subtle mini',s.id)}</div>`).join('')||empty('No supplies recorded')}</section>`;
 }
-function mixes(){
+function potting(id){
   const recipes=state.records.filter(isMix).sort((a,b)=>a.title.localeCompare(b.title,'en-GB'));
-  return pageIntro('Potting mixes','Your recipes and the plants they’re used for.',btn('Add mix','mix-new','plus','primary'))+
-    `<div class="guide-grid mix-grid">${recipes.map(r=>`<article class="panel" id="mix-${esc(r.id)}"><div class="section-head"><h2>${esc(r.title)}</h2>${btn('Edit','mix-edit','','subtle mini',r.id)}</div><p class="preserve">${esc(r.body)}</p></article>`).join('')||'<p class="muted">No mixes saved.</p>'}</div>`;
+  const stock=(kind,title,label)=>`<section class="panel potting-stock">${section(title,'',btn(label,'potting-add','','mini',kind))}
+    <dl>${state.supplies.filter(item=>pottingKind(item)===kind).sort((a,b)=>a.name.localeCompare(b.name,'en-GB')).map(s=>`<div class="potting-row">
+      <dt>${esc(s.name)}</dt><dd><span class="${s.status==='Out of stock'?'stock-out':''}">${esc(s.status)}</span>${s.notes?`<small>${esc(s.notes)}</small>`:''}</dd>
+      <button class="button subtle mini" type="button" data-action="supply-edit" data-id="${esc(s.id)}" aria-label="Edit ${esc(s.name)}">Edit</button></div>`).join('')||'<div class="potting-row"><dt>Nothing recorded yet</dt><dd></dd></div>'}</dl></section>`;
+  return pageIntro('Potting')+
+    `<div class="potting-layout">${stock('ingredient','Ingredients','Add ingredient')}${stock('container','Mix boxes','Add box')}</div>
+      <details class="panel potting-history" ${id==='history'||pastMixesOpen?'open':''}><summary>Past potting mixes <span>${recipes.length}</span></summary>
+        <div class="tools">${btn('Add mix recipe','mix-new','plus','mini')}</div>
+        <div class="guide-grid mix-grid">${recipes.map(r=>`<article class="panel" id="mix-${esc(r.id)}"><div class="section-head"><h2>${esc(r.title)}</h2>${btn('Edit','mix-edit','','subtle mini',r.id)}</div><p class="preserve">${esc(r.body)}</p></article>`).join('')||'<p class="muted">No mixes saved.</p>'}</div>
+      </details>`;
 }
 function searchPage(query){
   const terms=query.toLocaleLowerCase('en-GB').split(/\s+/).filter(Boolean);
@@ -409,7 +458,7 @@ function searchPage(query){
   const notes=state.records.filter(r=>matches(plant(r.plantId)?.name,r.kind,r.title,r.body)).sort(byDate);
   return pageIntro('Search',`Results for “${query}”`,button)+`<div class="stack">
     ${plants.length?`<section class="panel">${section('Plants','leaf')}${plants.map(p=>`<article class="timeline-item"><h3><a href="${route('plant',p.id)}">${esc(p.name)}</a></h3><p>${esc([p.location,p.summary].filter(Boolean).join(' · '))}</p>${p.notes?`<p class="muted search-excerpt">${esc(p.notes)}</p>`:''}</article>`).join('')}</section>`:''}
-    ${notes.length?`<section class="panel">${section('Notes and records','note')}${notes.map(r=>isMix(r)?`<article class="timeline-item"><small>Potting mix</small><h3><a href="#mixes">${esc(r.title)}</a></h3><p>${esc(r.body)}</p></article>`:isQuestion(r)?`<article class="timeline-item"><small>Question for AI · ${esc(plantName(r.plantId))}</small><h3><a href="${route('plant',r.plantId)}">${esc(r.title)}</a></h3><p>${esc(r.body)}</p></article>`:recordRow(r)).join('')}</section>`:''}
+    ${notes.length?`<section class="panel">${section('Notes and records','note')}${notes.map(r=>isMix(r)?`<article class="timeline-item"><small>Potting mix</small><h3><a href="#potting/history">${esc(r.title)}</a></h3><p>${esc(r.body)}</p></article>`:isQuestion(r)?`<article class="timeline-item"><small>Question for AI · ${esc(plantName(r.plantId))}</small><h3><a href="${route('plant',r.plantId)}">${esc(r.title)}</a></h3><p>${esc(r.body)}</p></article>`:recordRow(r)).join('')}</section>`:''}
     ${!plants.length&&!notes.length?'<p class="muted">No matches.</p>':''}</div>`;
 }
 function ideas(){
@@ -610,15 +659,17 @@ function ideaForm(i){
     i&&removeRecord('ideas',id)
   );
 }
-function supplyForm(s){
-  const id=s?.id??crypto.randomUUID();
-  editor(s?'Edit supply':'Add supply',field('Name','name',s?.name,'text',120,true)+
-    select('Status','status',['On hand','Running low','To buy'],s?.status||'On hand')+area('Notes','notes',s?.notes,1500),
+function supplyForm(s,kind=pottingKind(s)){
+  const label=kind==='ingredient'?'ingredient':kind==='container'?'box':'supply';
+  const id=s?.id??(kind?'potting-'+kind+'-':'')+crypto.randomUUID();
+  const status=kind?field(kind==='ingredient'?'Amount or stock status':'Contents or quantity','status',s?.status,'text',30):
+    select('Status','status',['On hand','Running low','To buy'],s?.status||'On hand');
+  editor((s?'Edit ':'Add ')+label,field('Name','name',s?.name,'text',120,true)+status+area('Notes','notes',s?.notes,1500),
     async form=>{
       const item={id,...values(form,['name','status','notes'])};
       if(!item.name) throw new Error('Enter a name.');
       await change('supplies',id,item);
-      return 'Supply saved';
+      return 'Saved';
     },
     s&&removeRecord('supplies',id)
   );
@@ -767,6 +818,26 @@ const actions={
   'task-new':id=>taskForm(null,id), 'task-edit':id=>taskForm(find('tasks',id)),
   'photo-new':id=>photoForm(null,id),
   'photo-edit':(id,button)=>photoForm(find('photos',id),button.closest('[data-gallery-plant]')?.dataset.galleryPlant),
+  'photo-select-start':()=>{
+    selectingPhotos=true;
+    render();
+    shell.querySelector('[data-action="photo-select"]')?.focus({preventScroll:true});
+  },
+  'photo-select':id=>{
+    if(selectedPhotos.has(id))selectedPhotos.delete(id);
+    else selectedPhotos.add(id);
+    updatePhotoSelection();
+  },
+  'photo-select-shown':()=>{
+    for(const item of shell.querySelectorAll('[data-action="photo-select"]'))selectedPhotos.add(item.dataset.id);
+    updatePhotoSelection();
+  },
+  'photo-select-cancel':()=>{
+    resetPhotoSelection();
+    render();
+    shell.querySelector('[data-action="photo-select-start"]')?.focus({preventScroll:true});
+  },
+  'photo-tag-selected':batchTagForm,
   'video-play':async(id,button)=>{
     const label=button.querySelector('span');
     label.textContent='Loading video…';
@@ -809,6 +880,7 @@ const actions={
     render();
   },
   'supply-new':()=>supplyForm(), 'supply-edit':id=>supplyForm(find('supplies',id)),
+  'potting-add':kind=>supplyForm(null,kind),
   idea:()=>ideaForm(), 'idea-edit':id=>ideaForm(find('ideas',id)),
   'question-new':id=>questionForm(null,id),'question-edit':id=>questionForm(find('records',id)),
   'backlog-filter':id=>{backlogFilter=id;render();shell.querySelector('[data-action="backlog-filter"][aria-pressed="true"]')?.focus();},
@@ -848,6 +920,7 @@ shell.addEventListener('input',e=>{
 shell.addEventListener('change',e=>{
   const filter=e.target.dataset.filter;
   if(!['photos','photo-order','media','issue'].includes(filter))return;
+  resetPhotoSelection();
   if(filter==='photos')photoFilter=e.target.value;
   else if(filter==='media')mediaFilter=e.target.value;
   else if(filter==='issue')issueFilter=e.target.value;
@@ -864,10 +937,15 @@ dialog.addEventListener('input',e=>{
 function enterPage(){
   mobileOpen=false;
   photoLimit=24;
+  resetPhotoSelection();
+  pastMixesOpen=false;
   render();
   if(!location.hash)window.scrollTo({top:0,behavior:'instant'});
   document.querySelector('#main')?.focus({preventScroll:true});
 }
+shell.addEventListener('toggle',e=>{
+  if(e.target.matches('details.potting-history')&&e.target.isConnected)pastMixesOpen=e.target.open;
+},true);
 shell.addEventListener('click',e=>{
   if(e.target.closest('a[href^="#"]')?.getAttribute('href')===location.hash&&!e.target.closest('[data-action]')) enterPage();
 });
