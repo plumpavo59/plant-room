@@ -1,7 +1,8 @@
-import {icon,plantArt,plantListIcon} from './icons.js?v=1.6.0';
-import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.6.0';
-import {api,read,write,retagPhotos,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto,videoPlayback} from './data.js?v=1.6.0';
-import {pairing,PairingError,lifeHqStorageKeys} from './pairing.js?v=1.6.0';
+import {icon,plantArt,plantListIcon,plantIcon} from './icons.js?v=1.7.0';
+import {heroScene} from './hero.js?v=1.7.0';
+import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.7.0';
+import {api,read,write,retagPhotos,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto,videoPlayback} from './data.js?v=1.7.0';
+import {pairing,PairingError,lifeHqStorageKeys} from './pairing.js?v=1.7.0';
 
 const pages=[
   ['overview','Today','home'],['plants','My plants','leaf'],['pests','Pest control','bug'],
@@ -66,7 +67,7 @@ const find=(key,id)=>state?.[key].find(x=>x.id===id);
 const plantName=id=>plant(id)?.name??'Collection';
 const scientificName=p=>p.latin?.trim().replace(/\s+spp?\.$/i,' · species unknown')||'Species unknown';
 const route=(page,id='')=>'#'+page+(id?'/'+encodeURIComponent(id):'');
-const pin=(p)=>`<span class="plant-icon" data-art="${esc(p?.art||'basil')}">${plantArt(p?.art)}</span>`;
+const pin=p=>plantIcon(p,'plant-tile plant-icon');
 const badge=(label,cls='')=>`<span class="badge ${cls}">${esc(label)}</span>`;
 const statusBadge=status=>badge(status,status==='To review'?'review':status==='Historical'?'historical':'');
 function btn(label,action,glyph='',cls='',id=''){
@@ -98,9 +99,9 @@ function notify(message){
 }
 function sidebar(page){
   const nav=(id,label,glyph)=>`<a class="nav-link" href="${route(id)}" ${page===id||(id==='plants'&&page==='plant')?'aria-current="page"':''}>${icon(glyph,19)}<span>${label}</span></a>`;
-  return `<aside id="sidebar" class="sidebar${mobileOpen?' is-open':''}">${pagesEdition?`<a class="life-back" href="${lifeHq}">‹ Life HQ</a>`:''}<a class="brand" href="#plants"><img src="./favicon.svg" alt=""><strong>Plant Room</strong></a>
-  <nav aria-label="Plant Room">${[['plants','My plants','leaf'],['pests','Pest control','bug'],['photos','Photos','image'],['care','Care tasks','calendar'],['potting','Potting','box']].map(args=>nav(...args)).join('')}</nav>
-  <nav class="side-footer" aria-label="Reference and settings">${nav('overview','Overview','home')}${nav('history','History','history')}${nav('ideas','Backlog','bulb')}${nav('settings','Settings','settings')}</nav></aside>`;
+  return `<aside id="sidebar" class="sidebar${mobileOpen?' is-open':''}">${pagesEdition?`<a class="life-back" href="${lifeHq}">‹ Life HQ</a>`:''}<a class="brand" href="#overview">${plantIcon('fern','plant-tile brand-icon')}<strong>Plant Room</strong></a>
+  <nav aria-label="Plant Room">${[['overview','Today','sun'],['plants','My plants','leaf'],['care','Care tasks','calendar'],['pests','Pest control','bug'],['photos','Photos','image']].map(args=>nav(...args)).join('')}</nav>
+  <nav class="side-footer" aria-label="More"><p class="nav-caption">More</p>${nav('potting','Potting','box')}${nav('history','History','history')}${nav('ideas','Backlog','bulb')}${nav('settings','Settings','settings')}</nav></aside>`;
 }
 function render(){
   const [page,id]=currentRoute();
@@ -114,7 +115,7 @@ function render(){
   const detailOffset=samePage?(shell.querySelector('.plant-detail')?.scrollTop||0):0;
   const listOffset=shell.querySelector('.plant-list')?.scrollTop||0;
   shell.innerHTML=`<div class="frame">${sidebar(page)}<div class="workspace"><header class="topbar">
-  <div class="crumb"><button type="button" class="button icon-only mobile-menu" data-action="menu" aria-label="Menu" aria-controls="sidebar" aria-expanded="${mobileOpen}">${icon('menu',20)}</button>${pagesEdition?`<a class="life-back mobile-life-back" href="${lifeHq}">‹ Life HQ</a>`:''}<strong>${esc(label)}</strong></div>
+  <div class="crumb"><button type="button" class="button icon-only mobile-menu" data-action="menu" aria-label="Menu" aria-controls="sidebar" aria-expanded="${mobileOpen}">${icon('menu',20)}</button>${pagesEdition?`<a class="life-back mobile-life-back" href="${lifeHq}">‹ Life HQ</a>`:''}<strong class="crumb-label">${esc(label)}</strong></div>
   <div class="top-actions"><form class="global-search" role="search">${icon('search',17)}<input type="search" name="query" maxlength="160" aria-label="Search Plant Room" placeholder="Search plants and notes" value="${page==='search'?esc(id):''}" ${state?'':'disabled'}></form><a class="button icon-only help-link" href="#guides" aria-label="Care guides" title="Care guides">?</a><button class="button primary" type="button" data-action="quick" ${state?'':'disabled'}>${icon('plus',17)}<span>Quick log</span></button></div></header>
   <main class="main${plantWorkspace?' plant-workspace':''}" data-route="${esc(routeKey)}" id="main" tabindex="-1">${screen}</main></div></div>`;
   const list=shell.querySelector('.plant-list');
@@ -182,26 +183,31 @@ function cover(p){
 }
 function plantCover(p,cls){
   const best=cover(p);
-  return `<span class="${cls}">${best?photoTile(best.id):`<span class="photo-surface">${icon('leaf',25)}</span>`}</span>`;
+  return `<span class="${cls}">${best?photoTile(best.id):`<span class="photo-surface no-photo">${plantIcon(p,'plant-tile cover-icon')}</span>`}</span>`;
 }
 function overview(){
   const open=state.tasks.filter(t=>!t.done&&!sessionTask(t)).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
   const sections=sortedPestPlan();
   const plan=sections.find(s=>tasksFor(s.id).some(t=>!t.done))||sections[0];
   const priority=state.pestChecks.filter(c=>c.status==='Priority').slice(0,3);
-  return `<section class="hero daily-hero" aria-label="Today">
-    <img class="hero-img" src="./plant-room-hero.webp" alt="">
-    <div class="hero-copy"><h1>Plant Room</h1>
-    ${btn('Quick log','quick','plus','primary')}${link('My plants','#plants','leaf','subtle')}</div></section>
+  const checks=state.pestChecks.filter(c=>['Priority','Check'].includes(c.status)).length;
+  const day=new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/London'}).format(new Date());
+  const current=state.plants.filter(p=>p.status!=='Historical').sort(sortPlants);
+  const plural=(n,word)=>`${n} ${word}${n===1?'':'s'}`;
+  return `<section class="hero daily-hero" aria-label="Today">${heroScene()}
+    <div class="hero-copy"><p class="hand hero-kicker">Plant Room</p><h1>${esc(day)}</h1>
+    <p class="hero-line">${open.length?plural(open.length,'care task')+' to do':'Nothing to do today'}</p>
+    <div class="hero-chips">${checks?`<a class="chip warn" href="#pests/plants">${plural(checks,'plant')} to check</a>`:''}<a class="chip" href="#care">All care tasks</a></div></div></section>
     <div class="overview-grid">
-      <section class="panel daily-pests">${section('Pest control','bug',link('Open plan',route('pests',plan?.id),'','subtle mini'),'peach')}
+      <section class="panel today-care">${section('Today’s care','',`<span class="hand count">${open.length?open.length+' to go':''}</span>`)}
+      ${open.length?open.slice(0,6).map(t=>taskRow(t,true)).join(''):empty('No open tasks','','basil')}${btn('Add task','task-new','plus','subtle mini')}</section>
+      <section class="sticky-note daily-pests"><h2>Pest watch</h2>
       <p>${esc(plan?.summary||'Open the plan to review your plants.')}</p>
-      <div class="tools">${priority.map(c=>link(plantName(c.plantId),route('plant',c.plantId),'','mini')).join('')}</div>
-      ${link('Plant findings','#pests/plants','leaf','mini')}</section>
-      <section class="panel">${section('Care tasks','calendar',link('All tasks','#care','','subtle mini'),'lavender')}
-      ${open.length?open.slice(0,4).map(t=>taskRow(t,true)).join(''):empty('No open tasks')}${btn('Add task','task-new','plus','subtle mini')}</section>
+      <div class="note-plants">${priority.map(c=>`<a href="${route('plant',c.plantId)}">${plantIcon(plant(c.plantId),'plant-tile mini-tile')}<span>${esc(plantName(c.plantId))}</span></a>`).join('')}</div>
+      <div class="tools">${link('Open plan',route('pests',plan?.id),'','mini')}${link('Plant findings','#pests/plants','','subtle mini')}</div></section>
     </div>
-    <section class="section-gap">${section('My plants','',link('View collection','#plants','','subtle mini'))}<div class="collection-preview">${state.plants.filter(p=>p.status!=='Historical').slice(0,4).map(plantCard).join('')}</div></section>`;
+    <section class="section-gap shelf-section">${section('My plants','',link(`All ${current.length}`,'#plants','','subtle mini'))}
+    <div class="shelf">${current.slice(0,16).map(p=>`<a href="${route('plant',p.id)}">${plantIcon(p)}<span>${esc(p.name)}</span></a>`).join('')}</div></section>`;
 }
 function plantCard(p){
   return `<a class="plant-card" href="${route('plant',p.id)}">${plantCover(p,'plant-card-visual')}<div class="plant-card-body"><div class="plant-name">${esc(p.name)}</div><div class="scientific">${esc(scientificName(p))}</div></div></a>`;
@@ -226,9 +232,8 @@ function plantResults(id){
   function rows(p,depth=0){
     if(rendered.has(p.id))return '';
     rendered.add(p.id);
-    const art=p.art==='jade'?'jade':p.id==='alocasia'?'alocasia':'';
     return `<a class="plant-list-row${depth?' plant-child':''}" style="--branch:${Math.min(depth,3)}" href="${route('plant',p.id)}" ${p.id===id?'aria-current="page"':''}>
-      ${plantListIcon(art)}<span>${esc(p.name)}</span>${icon('chevron',14)}</a>${(children.get(p.id)||[]).map(child=>rows(child,depth+1)).join('')}`;
+      ${plantListIcon(p)}<span>${esc(p.name)}</span>${icon('chevron',14)}</a>${(children.get(p.id)||[]).map(child=>rows(child,depth+1)).join('')}`;
   }
   return groups.map(group=>{
     const items=visible.filter(p=>shown.has(p.id)&&!shown.has(p.parentPlantId)&&(groups.includes(p.group)?p.group:'Other')===group);
@@ -273,7 +278,7 @@ function profile(p){
   const images=state.photos.filter(f=>f.tags.includes(id));
   return `<a class="button subtle mini plant-back" href="#plants">All plants</a><section class="profile-head">
     ${plantCover(p,'profile-art')}<div><h1>${esc(p.name)}</h1><p class="lede">${esc(scientificName(p))}</p><div class="profile-status">${statusBadge(p.status)}${badge(p.group)}</div>${p.summary?`<p class="plant-summary">${esc(p.summary)}</p>`:''}</div></section>
-    <div class="tools">${btn('Quick log','quick','plus','primary',id)}${btn('Add photo','photo-new','image','',id)}${btn('Add task','task-new','calendar','',id)}${btn('Edit plant','plant-edit','note','',id)}</div>
+    <div class="tools profile-actions">${btn('Log','quick','plus','primary',id)}${btn('Photo','photo-new','image','',id)}${btn('Task','task-new','calendar','',id)}${btn('Edit','plant-edit','note','subtle',id)}</div>
     <div class="profile"><div class="stack"><section class="panel">${section('Photos and videos','image')}${gallery(images,id)}</section>
     ${plantTimeline(p,log)}<section class="panel"><details class="plant-history"><summary>History · ${log.length} entries</summary>${log.map(r=>recordRow(r,false)).join('')||empty('No observations yet')}</details></section></div>
     <div class="stack"><section class="panel">${section('Plant details','leaf')}<dl class="detail-list">
@@ -345,7 +350,7 @@ function recordPage(pest){
     `<section class="panel">${records.map(r=>recordRow(r)).join('')||empty(pest?'No pest records':'No observations yet')}</section>`;
 }
 function taskRow(t,compact=false){
-  return `<div class="task-row${t.done?' done':''}"><button type="button" class="task-check" aria-pressed="${t.done}" aria-label="${t.done?'Reopen':'Complete'} ${esc(t.title)}" data-action="task-toggle" data-id="${esc(t.id)}">${t.done?icon('check',17):''}</button>
+  return `<div class="task-row${t.done?' done':''}"><button type="button" class="task-check" aria-pressed="${t.done}" aria-label="${t.done?'Reopen':'Complete'} ${esc(t.title)}" data-action="task-toggle" data-id="${esc(t.id)}">${t.done?icon('check',17):''}</button>${t.plantId&&plant(t.plantId)?pin(plant(t.plantId)):''}
   <div class="row-copy"><strong class="task-title">${esc(t.title)}</strong><small>${esc([plantName(t.plantId),t.due?dateLabel(t.due):''].filter(Boolean).join(' · '))}</small>
   ${!compact?`${t.note?`<p class="preserve muted">${esc(t.note)}</p>`:''}<div class="task-buttons">${btn('Edit','task-edit','','subtle mini',t.id)}${t.todoistId ? badge('Sent to Todoist') : !t.done ? btn(todoist?'Send to Todoist':'Copy for Todoist',todoist?'todoist-send':'todoist-copy','link','mini',t.id):''}</div>`:''}</div></div>`;
 }

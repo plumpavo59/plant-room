@@ -1,6 +1,6 @@
-import { hosted, pagesEdition } from './config.js?v=1.6.0';
+import { hosted, pagesEdition } from './config.js?v=1.7.0';
 const seed = {};
-import { rpc, pairing } from './pairing.js?v=1.6.0';
+import { rpc, pairing } from './pairing.js?v=1.7.0';
 
 
 const cacheKey = 'plant-room:1';
