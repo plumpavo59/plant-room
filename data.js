@@ -1,6 +1,6 @@
-import { hosted, pagesEdition } from './config.js?v=1.3.1';
+import { hosted, pagesEdition } from './config.js?v=1.4.0';
 const seed = {};
-import { rpc } from './pairing.js?v=1.3.1';
+import { rpc, pairing } from './pairing.js?v=1.4.0';
 
 
 const cacheKey = 'plant-room:1';
@@ -79,9 +79,65 @@ export async function removeLocalPhoto(id) {
     if(url) URL.revokeObjectURL(url);
     photoURLs.delete(key);
   }
+  if(pagesEdition){
+    const access=await previewCacheAccess();
+    await access?.cache.delete(previewRequest(id)).catch(()=>{});
+  }
 }
 const photoURLs=new Map();
 const previewRequests=new Map();
+const previewCacheName='plant-room-private-previews-v1';
+const previewRetention=7*86400000;
+let previewGeneration=0;
+const previewRequest=id=>new URL('./.preview/'+encodeURIComponent(id),location.href).href;
+async function previewCacheAccess(){
+  const token=pairing();
+  if(!token||!globalThis.caches||!globalThis.crypto?.subtle)return null;
+  try{
+    const material=new TextEncoder().encode('Plant Room thumbnails '+token);
+    const digest=await crypto.subtle.digest('SHA-256',material);
+    const key=await crypto.subtle.importKey('raw',digest,'AES-GCM',false,['encrypt','decrypt']);
+    return {cache:await caches.open(previewCacheName),key};
+  }catch{return null;}
+}
+async function cachedPreview(access,id){
+  if(!access)return;
+  try{
+    const response=await access.cache.match(previewRequest(id));
+    if(!response||Date.now()-Number(response.headers.get('stored-at'))>previewRetention)return;
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},access.key,bytes.slice(12));
+    return new Blob([clear],{type:response.headers.get('content-type')||'image/jpeg'});
+  }catch{return;}
+}
+async function storePreviews(access,photos,generation){
+  try{
+    for(const [id,photo] of photos){
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},access.key,await photo.arrayBuffer());
+      if(generation!==previewGeneration)return;
+      await access.cache.put(previewRequest(id),new Response(new Blob([iv,bytes]),{
+        headers:{'content-type':photo.type,'stored-at':String(Date.now())}
+      }));
+    }
+    const keys=await access.cache.keys();
+    await Promise.all(keys.slice(0,Math.max(0,keys.length-96)).map(key=>access.cache.delete(key)));
+  }catch{}
+}
+async function previewBatch(ids){
+  const generation=previewGeneration;
+  const access=await previewCacheAccess();
+  const found=new Map(await Promise.all(ids.map(async id=>[id,await cachedPreview(access,id)])));
+  const missing=ids.filter(id=>!found.get(id));
+  if(!missing.length||generation!==previewGeneration)return found;
+  try{
+    const {photos}=await rpc('photo-previews',{ids:missing});
+    const updates=photos.map(photo=>[photo.id,photoBytes(photo)]);
+    for(const [id,blob] of updates)found.set(id,blob);
+    if(access&&generation===previewGeneration)void storePreviews(access,updates,generation);
+  }catch{}
+  return found;
+}
 function photoURLFor(key,blob){
   if(!blob)return undefined;
   const old=photoURLs.get(key);
@@ -99,6 +155,8 @@ export function clearPhotoPreviews(){
   for(const url of photoURLs.values())URL.revokeObjectURL(url);
   photoURLs.clear();
   previewRequests.clear();
+  previewGeneration++;
+  if(pagesEdition&&globalThis.caches)void caches.delete(previewCacheName).catch(()=>{});
 }
 export async function photoPreviews(ids){
   const unique=[...new Set(ids)];
@@ -108,17 +166,11 @@ export async function photoPreviews(ids){
   }
   const needed=unique.filter(id=>!photoURLs.has('preview:'+id)&&!previewRequests.has(id));
   if(needed.length){
-    const batch=rpc('photo-previews',{ids:needed}).then(r=>new Map(r.photos.map(photo=>[photo.id,photo])))
-      .catch(async error=>{
-        if(error.message!=='Unknown Plant Room action.')return new Map();
-        const replies=await Promise.allSettled(needed.map(async id=>[id,await rpc('photo',{id,thumbnail:true})]));
-        return new Map(replies.filter(value=>value.status==='fulfilled').map(value=>value.value));
-      });
+    const batch=previewBatch(needed);
     for(const id of needed){
       const key='preview:'+id;
       const pending=batch.then(result=>{
-        const photo=result.get(id);
-        if(previewRequests.get(id)===pending&&photo)return photoURLFor(key,photoBytes(photo));
+        if(previewRequests.get(id)===pending)return photoURLFor(key,result.get(id));
       }).finally(()=>{
         if(previewRequests.get(id)===pending)previewRequests.delete(id);
       });
@@ -143,7 +195,8 @@ export async function writePhoto(item,blob) {
   return (await rpc('upload',{item,image:data})).state;
 }
 function photoBytes({image,mimeType}){
-  return new Blob([Uint8Array.from(atob(image),c=>c.charCodeAt(0))],{type:/^image\/(jpeg|png|webp|gif)$/.test(mimeType)?mimeType:'image/jpeg'});
+  const bytes=Uint8Array.fromBase64?.(image)??Uint8Array.from(atob(image),c=>c.charCodeAt(0));
+  return new Blob([bytes],{type:/^image\/(jpeg|png|webp|gif)$/.test(mimeType)?mimeType:'image/jpeg'});
 }
 export async function photoBlob(id,thumbnail=false) {
   if(pagesEdition)return photoBytes(await rpc('photo',{id,thumbnail}));
