@@ -204,7 +204,7 @@ export const tileColour=key=>GROUPS.find(gr=>gr[3].includes(key))?.[2]||'#e2ecd4
 /* Which drawing a plant uses: matched on its id and name. */
 const RULES=[
  [/alocasia-bq|alocasia.*b&q|polly/,'alocasiaBQ'],[/alocasia/,'alocasiaRachel'],[/maranta|prayer/,'prayer'],[/philodendron/,'philodendron'],
- [/pothos|epipremnum/,'pothos'],[/peace|spathiphyllum/,'peaceLily'],[/dracaena/,'dracaena'],[/ficus|bonsai/,'ficus'],[/peperomia/,'peperomia'],
+ [/pothos|epipremnum/,'pothos'],[/peace|spathiphyllum/,'peaceLily'],[/snake|sansevieria|trifasciata/,'snake'],[/dracaena/,'dracaena'],[/ficus|bonsai/,'ficus'],[/peperomia/,'peperomia'],
  [/asparagus/,'asparagus'],[/papyrus|cyperus/,'papyrus'],[/fern|nephrolepis/,'fern'],[/spider|chlorophytum/,'spider'],[/soleirolia|mind-your/,'soleirolia'],
  [/begonia/,'begonia'],[/oxalis/,'oxalis'],[/tradescantia/,'tradescantia'],[/lantana/,'lantana'],[/jasmin/,'jasmine'],[/physalis/,'physalis'],
  [/jade|crassula/,'jade'],[/snake|sansevieria/,'snake'],[/christmas|schlumbergera/,'christmas'],[/aloe/,'aloe'],[/bear ?paw|cotyledon/,'bearpaw'],
