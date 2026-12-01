@@ -4,17 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="theme-color" content="#f8f9f2">
+<meta name="theme-color" content="#f2ede3">
 <meta name="description" content="Your plant collection, care plan and growing journal.">
 <title>Plant Room</title>
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./styles.css?v=1.4.0">
-<script type="module" src="./app.js?v=1.4.0"></script>
+<link rel="stylesheet" href="./styles.css?v=1.5.0">
+<script type="module" src="./app.js?v=1.5.0"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<div id="shell"></div>
+<div id="shell">
+  <div class="frame initial-frame">
+    <aside class="sidebar"><a class="life-back" href="/life-hq/">‹ Life HQ</a><div class="brand"><img src="./favicon.svg" alt=""><strong>Plant Room</strong></div></aside>
+    <div class="workspace"><header class="topbar"><strong>Plant Room</strong></header>
+      <main id="main" class="main"><div class="initial-opening" role="status"><img src="./favicon.svg" alt="" width="72" height="72"><p>Opening Plant Room…</p></div></main>
+    </div>
+  </div>
+</div>
 <dialog id="editor" aria-labelledby="dialog-title"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>Plant Room needs JavaScript to open your collection.</noscript>

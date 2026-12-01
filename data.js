@@ -1,6 +1,6 @@
-import { hosted, pagesEdition } from './config.js?v=1.4.0';
+import { hosted, pagesEdition } from './config.js?v=1.5.0';
 const seed = {};
-import { rpc, pairing } from './pairing.js?v=1.4.0';
+import { rpc, pairing } from './pairing.js?v=1.5.0';
 
 
 const cacheKey = 'plant-room:1';
@@ -185,14 +185,19 @@ export async function photoURL(id,thumbnail=false){
   if(pagesEdition&&thumbnail)return (await photoPreviews([id])).get(id);
   return photoURLs.get(id)||photoURLFor(id,await photoBlob(id));
 }
-export async function writePhoto(item,blob) {
-  const data=await new Promise((resolve,reject)=>{
+function photoBase64(blob){
+  return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>resolve(String(reader.result).split(',')[1]);
     reader.onerror=()=>reject(new Error('Could not open that photo.'));
     reader.readAsDataURL(blob);
   });
-  return (await rpc('upload',{item,image:data})).state;
+}
+export async function writePhoto(item,photo,preview) {
+  const [image,thumbnail]=await Promise.all([photoBase64(photo),preview?photoBase64(preview):'']);
+  const result=await rpc('upload',{item,image,preview:thumbnail});
+  if(preview)photoURLFor('preview:'+item.id,preview);
+  return result.state;
 }
 function photoBytes({image,mimeType}){
   const bytes=Uint8Array.fromBase64?.(image)??Uint8Array.from(atob(image),c=>c.charCodeAt(0));
@@ -202,24 +207,29 @@ export async function photoBlob(id,thumbnail=false) {
   if(pagesEdition)return photoBytes(await rpc('photo',{id,thumbnail}));
   return hosted ? (await api('photo/'+id)).blob() : browserPhoto('get',id);
 }
-export async function optimisePhoto(file) {
+export async function optimisePhoto(file,withPreview=false) {
   if (file.size > 40*1024*1024) throw new Error('Choose an image under 40 MB.');
   const url=URL.createObjectURL(file);
   try {
     const image = new Image();
     image.src=url;
     await image.decode().catch(()=>{throw new Error('This image could not be opened. Use JPEG, PNG or WebP.');});
-    const scale=Math.min(1,1800/Math.max(image.naturalWidth,image.naturalHeight));
-    const canvas=document.createElement('canvas');
-    canvas.width=Math.round(image.naturalWidth*scale);
-    canvas.height=Math.round(image.naturalHeight*scale);
-    const ctx=canvas.getContext('2d');
-    ctx.fillStyle='white';
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(image,0,0,canvas.width,canvas.height);
-    const result=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.86));
-    if(!result) throw new Error('Could not prepare the image.');
-    return result;
+    function resize(limit,quality){
+      const scale=Math.min(1,limit/Math.max(image.naturalWidth,image.naturalHeight));
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+      canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='white';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      return new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+    }
+    const photo=withPreview&&file.type==='image/jpeg'&&file.size<=5*1024*1024?file:await resize(1800,.86);
+    if(!photo)throw new Error('Could not prepare the image.');
+    let preview=withPreview?await resize(360,.78):null;
+    if(preview?.size>32000)preview=await resize(280,.69);
+    return {photo,preview:preview?.size<=32000?preview:null};
   } finally {
     URL.revokeObjectURL(url);
   }
