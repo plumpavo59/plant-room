@@ -1,7 +1,7 @@
-import {icon,plantArt,plantListIcon} from './icons.js?v=1.5.0';
-import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.5.0';
-import {api,read,write,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto} from './data.js?v=1.5.0';
-import {pairing,PairingError,lifeHqStorageKeys} from './pairing.js?v=1.5.0';
+import {icon,plantArt,plantListIcon} from './icons.js?v=1.5.1';
+import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.5.1';
+import {api,read,write,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto,videoPlayback} from './data.js?v=1.5.1';
+import {pairing,PairingError,lifeHqStorageKeys} from './pairing.js?v=1.5.1';
 
 const pages=[
   ['overview','Today','home'],['plants','My plants','leaf'],['pests','Pest control','bug'],
@@ -30,6 +30,9 @@ let directoryWidth=preferredPlantWidth;
 try{directoryWidth=Number(localStorage.getItem(plantWidthKey))||preferredPlantWidth;}catch{}
 let search='';
 let photoFilter='';
+let issueFilter='';
+let mediaFilter='';
+const mediaTags=['Thrips','Spider mites','Mealybugs','Pest signs','Leaf damage','Infestation'];
 let photoOrder='newest';
 let photoLimit=24;
 let careFilter='Open';
@@ -167,7 +170,7 @@ function photoTile(id){
   return `<span class="photo-surface">${icon('image',23)}<img data-photo="${esc(id)}" alt="" decoding="async"></span>`;
 }
 function cover(p){
-  const images=state.photos.filter(image=>image.tags.includes(p.id));
+  const images=state.photos.filter(image=>image.mediaType!=='video'&&image.tags.includes(p.id));
   return images.find(image=>image.id===p.coverPhotoId)||images
     .filter(image=>!(image.caption||'').toLowerCase().includes('close-up')).sort(byDate)[0]||images[0];
 }
@@ -265,7 +268,7 @@ function profile(p){
   return `<a class="button subtle mini plant-back" href="#plants">All plants</a><section class="profile-head">
     ${plantCover(p,'profile-art')}<div><h1>${esc(p.name)}</h1><p class="lede">${esc(scientificName(p))}</p><div class="profile-status">${statusBadge(p.status)}${badge(p.group)}</div>${p.summary?`<p class="plant-summary">${esc(p.summary)}</p>`:''}</div></section>
     <div class="tools">${btn('Quick log','quick','plus','primary',id)}${btn('Add photo','photo-new','image','',id)}${btn('Add task','task-new','calendar','',id)}${btn('Edit plant','plant-edit','note','',id)}</div>
-    <div class="profile"><div class="stack"><section class="panel">${section('Photos','image')}${gallery(images,id)}</section>
+    <div class="profile"><div class="stack"><section class="panel">${section('Photos and videos','image')}${gallery(images,id)}</section>
     ${plantTimeline(p,log)}<section class="panel"><details class="plant-history"><summary>History · ${log.length} entries</summary>${log.map(r=>recordRow(r,false)).join('')||empty('No observations yet')}</details></section></div>
     <div class="stack"><section class="panel">${section('Plant details','leaf')}<dl class="detail-list">
     <div><dt>Acquired</dt><dd>${esc(dateLabel(p.acquired)||p.acquiredApprox||'Unknown')}</dd></div>
@@ -348,26 +351,32 @@ function care(){
 }
 function photoCard(p){
   const date=dateLabel(photoTime(p));
-  return `<button type="button" class="photo-card" data-action="photo-edit" data-id="${esc(p.id)}" aria-label="${esc(date?'Open photo from '+date:'Open undated photo')}">
-    ${photoTile(p.id)}${date?`<time datetime="${esc(p.date)}">${esc(date)}</time>`:'<span class="undated">Date unknown</span>'}</button>`;
+  const video=p.mediaType==='video';
+  return `<button type="button" class="photo-card${video?' video-card':''}" data-action="photo-edit" data-id="${esc(p.id)}" aria-label="${esc('Open '+(video?'video':'photo')+(date?' from '+date:''))}">
+    ${photoTile(p.id)}${video?'<span class="video-flag">▶ Video</span>':''}
+    ${date?`<time datetime="${esc(p.date)}">${esc(date)}</time>`:'<span class="undated">Date unknown</span>'}
+    ${p.issues?.length?`<span class="media-tags">${p.issues.map(tag=>badge(tag,'peach')).join('')}</span>`:''}</button>`;
 }
 function gallery(images,plantId=''){
-  if(!images.length)return '<p class="muted">No photos here.</p>';
+  if(!images.length)return '<p class="muted">No photos or videos here.</p>';
   const sorted=[...images].sort((a,b)=>{
     if(!a.date||!b.date)return Number(!a.date)-Number(!b.date);
     return photoOrder==='newest'?b.date.localeCompare(a.date):a.date.localeCompare(b.date);
   });
   const shown=sorted.slice(0,photoLimit);
-  return `<div class="photo-controls"><span>${images.length} ${images.length===1?'photo':'photos'}</span>
+  return `<div class="photo-controls"><span>${images.length} ${images.length===1?'item':'items'}</span>
     <label><span class="sr-only">Sort photos</span><select data-filter="photo-order">${option('newest','Newest first',photoOrder)}${option('oldest','Oldest first',photoOrder)}</select></label></div>
     <div class="photo-grid" data-gallery-plant="${esc(plantId)}">${shown.map(photoCard).join('')}</div>
     ${images.length>shown.length?`<div class="tools">${btn('Show more photos','more-photos','','mini')}</div>`:''}`;
 }
 function photos(){
-  const images=state.photos.filter(p=>!photoFilter||(photoFilter==='untagged'?!p.tags.length:p.tags.includes(photoFilter)));
-  return pageIntro('Photos','',btn('Add photo','photo-new','plus','primary',plant(photoFilter)?photoFilter:''))+
-  `<div class="tools"><label class="field-label">Filter by plant<select data-filter="photos"><option value="">All photos</option><option value="untagged" ${photoFilter==='untagged'?'selected':''}>Untagged</option>
-  ${[...state.plants].sort(sortPlants).map(p=>option(p.id,p.name,photoFilter)).join('')}</select></label></div>
+  const images=state.photos.filter(p=>(!photoFilter||(photoFilter==='untagged'?!p.tags.length:p.tags.includes(photoFilter)))&&
+    (!issueFilter||p.issues?.includes(issueFilter))&&(!mediaFilter||(p.mediaType||'photo')===mediaFilter));
+  return pageIntro('Photos and videos','',btn('Add photo','photo-new','plus','primary',plant(photoFilter)?photoFilter:''))+
+  `<div class="tools"><label class="field-label">Filter by plant<select data-filter="photos"><option value="">All plants</option><option value="untagged" ${photoFilter==='untagged'?'selected':''}>Untagged</option>
+  ${[...state.plants].sort(sortPlants).map(p=>option(p.id,p.name,photoFilter)).join('')}</select></label>
+  <label class="field-label">Media<select data-filter="media">${[['','All media'],['photo','Photos'],['video','Videos']].map(([id,label])=>option(id,label,mediaFilter)).join('')}</select></label>
+  <label class="field-label">Issue<select data-filter="issue">${['',...mediaTags].map(tag=>option(tag,tag||'All issues',issueFilter)).join('')}</select></label></div>
   ${gallery(images,plant(photoFilter)?photoFilter:'')}`;
 }
 function guides(){
@@ -549,22 +558,25 @@ function taskForm(t,plantId=''){
 function photoForm(p,plantId=''){
   const id=p?.id??crypto.randomUUID();
   const tags=p?.tags??(plantId?[plantId]:[]);
-  const coverPlant=pagesEdition&&p?.tags.includes(plantId)?plant(plantId):null;
+  const video=p?.mediaType==='video';
+  const coverPlant=pagesEdition&&!video&&p?.tags.includes(plantId)?plant(plantId):null;
   let uploadedFile;
   const choices=[...state.plants].sort((a,b)=>Number(tags.includes(b.id))-Number(tags.includes(a.id))||sortPlants(a,b));
   const checks=choices.map(x=>`<label data-tag-name="${esc(x.name.toLocaleLowerCase())}"><input type="checkbox" name="tags" value="${esc(x.id)}" ${tags.includes(x.id)?'checked':''}><span>${esc(x.name)}${x.status==='Historical'?' · Historical':''}</span></label>`).join('');
-  editor(p?'Photo':'Add photo',
+  editor(video?'Video':p?'Photo':'Add photo',
     `<div class="photo-editor-layout"><div class="photo-editor-main">
       ${p?`<div class="photo-editor-preview">${photoTile(id)}</div>
-        <div class="tools">${btn('Open full size','photo-original','image','mini',id)}
+        <div class="tools">${video?btn('Play video','video-play','','mini',id):btn('Open full size','photo-original','image','mini',id)}
         ${coverPlant&&coverPlant.coverPhotoId!==id?btn('Use as cover','photo-cover','leaf','mini',id):''}</div>`:
       '<label>Image<input name="image" type="file" accept="image/*" required></label>'}
+      ${p?.caption&&!/\.(?:jpe?g|png|mov|mp4)$/i.test(p.caption)?`<p class="muted">${esc(p.caption)}</p>`:''}
+      ${pagesEdition?`<fieldset class="issue-tags"><legend>Issue tags</legend>${mediaTags.map(tag=>`<label><input type="checkbox" name="issues" value="${tag}" ${p?.issues?.includes(tag)?'checked':''}>${tag}</label>`).join('')}</fieldset>`:''}
       ${field('Date taken','date',p?p.date:today(),'date')}</div>
     <fieldset class="tag-field"><legend>Plant tags</legend>
     <label class="field-search">${icon('search',17)}<input type="search" data-tag-search aria-label="Search plant tags" placeholder="Search plants"></label>
     <div class="tag-select">${checks||'<span class="help">Add a plant to use tags.</span>'}</div></fieldset></div>`,
     async form=>{
-      const item={id,caption:p?.caption||'',...values(form,['date']),tags:form.getAll('tags'),addedAt:p?.addedAt||new Date().toISOString()};
+      const item={id,caption:p?.caption||'',...values(form,['date']),tags:form.getAll('tags'),addedAt:p?.addedAt||new Date().toISOString(),...(pagesEdition?{issues:form.getAll('issues'),mediaType:p?.mediaType||'photo'}:{})};
       if(!p){
         item.date||=today();
         const file=form.get('image');
@@ -682,6 +694,7 @@ async function exportData(withPhotos){
   if(withPhotos){
     backup.images={};
     for(const p of state.photos){
+      if(p.mediaType==='video')continue;
       const blob=await photoBlob(p.id);
       if(!blob) throw new Error('A photo could not be included. Try exporting again.');
       backup.images[p.id]=await new Promise((resolve,reject)=>{
@@ -754,6 +767,23 @@ const actions={
   'task-new':id=>taskForm(null,id), 'task-edit':id=>taskForm(find('tasks',id)),
   'photo-new':id=>photoForm(null,id),
   'photo-edit':(id,button)=>photoForm(find('photos',id),button.closest('[data-gallery-plant]')?.dataset.galleryPlant),
+  'video-play':async(id,button)=>{
+    const label=button.querySelector('span');
+    label.textContent='Loading video…';
+    let result;
+    try{result=await videoPlayback(id);}finally{label.textContent='Play video';}
+    if(!button.isConnected||!dialog.open){if(result.url)URL.revokeObjectURL(result.url);return;}
+    const preview=dialog.querySelector('.photo-editor-preview');
+    if(result.url){
+      const player=document.createElement('video');
+      player.controls=true;
+      player.playsInline=true;
+      player.src=result.url;
+      preview.replaceChildren(player);
+      dialog.addEventListener('close',()=>URL.revokeObjectURL(result.url),{once:true});
+    }
+    button.outerHTML=link('Open original in Drive',result.originalUrl,'link','mini',true);
+  },
   'photo-original':async(id,button)=>{
     const label=button.querySelector('span');
     label.textContent='Loading full size…';
@@ -817,8 +847,10 @@ shell.addEventListener('input',e=>{
 });
 shell.addEventListener('change',e=>{
   const filter=e.target.dataset.filter;
-  if(!['photos','photo-order'].includes(filter))return;
+  if(!['photos','photo-order','media','issue'].includes(filter))return;
   if(filter==='photos')photoFilter=e.target.value;
+  else if(filter==='media')mediaFilter=e.target.value;
+  else if(filter==='issue')issueFilter=e.target.value;
   else photoOrder=e.target.value;
   photoLimit=24;
   render();

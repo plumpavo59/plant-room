@@ -385,3 +385,11 @@ dialog.photo-editor[open]{display:grid;grid-template-rows:auto minmax(0,1fr);hei
 @media(prefers-reduced-motion:reduce){
  .seedling-sway,.seedling-spark,.loading-paper i{animation:none}
 }
+.photo-card{position:relative}
+.video-flag{position:absolute;top:7px;left:7px;background:#25231ddd;color:#fff;padding:4px 8px;border-radius:7px;font-size:12px}
+.media-tags{display:flex;flex-wrap:wrap;gap:4px;padding:0 7px 7px}
+.media-tags .badge{font-size:11px;background:var(--peach)}
+.issue-tags{display:flex;flex-wrap:wrap;gap:4px 9px;margin:0;padding:4px 7px;border:1px solid var(--line);border-radius:9px;min-width:0}
+.issue-tags label{display:flex;align-items:center;gap:4px;font-size:13px;white-space:nowrap}
+.issue-tags input{accent-color:var(--green)}
+.photo-editor-preview video{display:block;width:100%;max-height:min(42vh,390px);background:#29231c;border-radius:9px}

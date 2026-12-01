@@ -1,6 +1,6 @@
-import { hosted, pagesEdition } from './config.js?v=1.5.0';
+import { hosted, pagesEdition } from './config.js?v=1.5.1';
 const seed = {};
-import { rpc, pairing } from './pairing.js?v=1.5.0';
+import { rpc, pairing } from './pairing.js?v=1.5.1';
 
 
 const cacheKey = 'plant-room:1';
@@ -206,6 +206,11 @@ function photoBytes({image,mimeType}){
 export async function photoBlob(id,thumbnail=false) {
   if(pagesEdition)return photoBytes(await rpc('photo',{id,thumbnail}));
   return hosted ? (await api('photo/'+id)).blob() : browserPhoto('get',id);
+}
+export async function videoPlayback(id){
+  const result=await rpc('video',{id});
+  return {originalUrl:result.originalUrl,
+    url:result.image?URL.createObjectURL(new Blob([Uint8Array.fromBase64?.(result.image)??Uint8Array.from(atob(result.image),c=>c.charCodeAt(0))],{type:'video/mp4'})):''};
 }
 export async function optimisePhoto(file,withPreview=false) {
   if (file.size > 40*1024*1024) throw new Error('Choose an image under 40 MB.');

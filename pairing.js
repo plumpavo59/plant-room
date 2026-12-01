@@ -1,4 +1,4 @@
-import {pagesEdition,plantRoomEndpoint} from './config.js?v=1.5.0';
+import {pagesEdition,plantRoomEndpoint} from './config.js?v=1.5.1';
 
 export const lifeHqStorageKeys=['hl.endpoint','hl.token'];
 const endpointPattern=/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,200}\/exec$/;
