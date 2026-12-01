@@ -1,7 +1,7 @@
-import {icon,plantArt,artNames} from './icons.js';
-import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js';
-import {api,read,write,upload,removeLocalPhoto,photoURL,photoBlob,optimisePhoto,writePhoto} from './data.js';
-import {pairing,PairingError,pairBrowser,clearPairing,rpc} from './pairing.js';
+import {icon,plantArt} from './icons.js?v=1.3.0';
+import {hosted,pagesEdition,version,todoistProject as defaultTodoistProject} from './config.js?v=1.3.0';
+import {api,read,write,upload,removeLocalPhoto,photoURL,photoPreviews,clearPhotoPreviews,photoBlob,optimisePhoto,writePhoto} from './data.js?v=1.3.0';
+import {pairing,PairingError,pairBrowser,clearPairing,rpc} from './pairing.js?v=1.3.0';
 
 const pages=[
   ['overview','Today','home'],['plants','My plants','leaf'],['pests','Pest control','bug'],
@@ -19,9 +19,11 @@ let todoist=false;
 let todoistProject=defaultTodoistProject;
 let loadError='';
 let mobileOpen=false;
-let selectedGroup='All';
+let archivePlants=false;
 let search='';
 let photoFilter='';
+let photoOrder='newest';
+let photoLimit=24;
 let careFilter='Open';
 let timer;
 let saving=false;
@@ -30,7 +32,10 @@ const esc=(value='')=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 const dateFormat=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 const dateLabel=value=>value && !Number.isNaN(Date.parse(value)) ? dateFormat.format(new Date(value)) : '';
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-const photoTime=p=>p.date || p.addedAt;
+const photoTime=p=>p.date;
+const sortPlants=(a,b)=>a.name.localeCompare(b.name,'en-GB');
+const sessionTaskPrefix='thrips-2026-';
+const sessionTask=t=>t.id.startsWith(sessionTaskPrefix);
 const byDate=(a,b)=>(b.date||b.addedAt||'').localeCompare(a.date||a.addedAt||'');
 const plant=id=>state?.plants.find(p=>p.id===id);
 const find=(key,id)=>state?.[key].find(x=>x.id===id);
@@ -75,161 +80,178 @@ function render(){
   if(pagesEdition&&!state){shell.innerHTML=pairingScreen();return;}
   const [page,id]=currentRoute();
   const label=page==='plant'?(plant(id)?.name||'Plant profile'):pages.find(x=>x[0]===page)?.[1]??(page==='ideas'?'Backlog':'Settings');
-  const screen = state ? ({overview,plants,plant:profile,pests:pestPage,history:id=>recordPage(id==='pests'),care,photos,guides,supplies,ideas,settings}[page])(id) :
+  const screen = state ? ({overview,plants,plant:id=>plants(id),pests:pestPage,history:id=>recordPage(id==='pests'),care,photos,guides,supplies,ideas,settings}[page])(id) :
     loadError ? `<div class="banner-status" role="alert">${esc(loadError)}</div>${btn('Try again','refresh','history')}` : empty('Opening Plant Room…');
+  const listOffset=shell.querySelector('.plant-list')?.scrollTop||0;
   shell.innerHTML=`<div class="frame">${sidebar(page)}<div class="workspace"><header class="topbar">
   <div class="crumb"><button type="button" class="button icon-only mobile-menu" data-action="menu" aria-label="Menu" aria-controls="sidebar" aria-expanded="${mobileOpen}">${icon('menu',20)}</button><span class="crumb-name">Plant Room</span>${icon('chevron',13)}<strong>${esc(label)}</strong></div>
   <div class="top-actions"><button class="button" type="button" data-action="idea" aria-label="Suggest a feature">${icon('bulb',17)}<span class="label-compact">Suggest</span></button><button class="button primary" type="button" data-action="quick">${icon('plus',17)}<span>Quick log</span></button></div></header>
   <main class="main" id="main" tabindex="-1">${screen}</main></div></div>`;
+  const list=shell.querySelector('.plant-list');
+  if(list)list.scrollTop=listOffset;
   hydratePhotos(shell);
 }
 let photoObserver;
 const photoQueue=[];
-let activePhotoRequests=0;
-async function loadPhoto(img,thumbnail){
-  if(!img.isConnected)return;
-  try{
-    const url=await photoURL(img.dataset.photo,thumbnail);
-    if(!url||!img.isConnected)return;
-    img.src=url;
-    const fullSize=img.parentElement.querySelector('[data-full-size]');
-    if(fullSize){fullSize.href=url;fullSize.hidden=false;}
-  }catch{img.alt='Photo unavailable';}
+let previewBatches=0;
+function showPreview(img,url){
+  if(!img.isConnected||!url||img.closest('.full-resolution'))return;
+  img.src=url;
+  img.parentElement.classList.add('has-photo');
 }
 function fillPhotoQueue(){
-  while(activePhotoRequests<3&&photoQueue.length){
-    const img=photoQueue.shift();
-    if(!img.isConnected)continue;
-    activePhotoRequests++;
-    loadPhoto(img,true).finally(()=>{
-      activePhotoRequests--;
+  while(previewBatches<2&&photoQueue.length){
+    const nodes=photoQueue.splice(0,6).filter(img=>img.isConnected);
+    if(!nodes.length)continue;
+    previewBatches++;
+    photoPreviews(nodes.map(img=>img.dataset.photo)).then(urls=>{
+      for(const img of nodes)showPreview(img,urls.get(img.dataset.photo));
+    }).finally(()=>{
+      previewBatches--;
       fillPhotoQueue();
     });
   }
 }
 function hydratePhotos(container){
-  if(container===shell){
-    photoObserver?.disconnect();
-    photoQueue.length=0;
+  if(container===dialog){
+    for(const img of dialog.querySelectorAll('img[data-photo]')){
+      photoURL(img.dataset.photo,true).then(url=>showPreview(img,url)).catch(()=>{});
+    }
+    return;
   }
-  const thumbnails=container.querySelectorAll('img[data-preview]');
-  if(thumbnails.length){
-    photoObserver=new IntersectionObserver(entries=>{
-      for(const entry of entries){
-        if(!entry.isIntersecting)continue;
-        photoObserver.unobserve(entry.target);
-        photoQueue.push(entry.target);
-      }
-      fillPhotoQueue();
-    },{rootMargin:'160px'});
-    for(const img of thumbnails)photoObserver.observe(img);
-  }
-  container.querySelectorAll('img[data-photo]:not([data-preview])').forEach(img=>loadPhoto(img,false));
+  photoObserver?.disconnect();
+  photoQueue.length=0;
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(!entry.isIntersecting)continue;
+      observer.unobserve(entry.target);
+      photoQueue.push(entry.target.querySelector('img[data-photo]'));
+    }
+    fillPhotoQueue();
+  },{rootMargin:'110px'});
+  photoObserver=observer;
+  for(const img of container.querySelectorAll('img[data-photo]'))observer.observe(img.parentElement);
+}
+function photoTile(id){
+  return `<span class="photo-surface">${icon('image',23)}<img data-photo="${esc(id)}" alt="" decoding="async"></span>`;
+}
+function cover(p){
+  const images=state.photos.filter(image=>image.tags.includes(p.id));
+  return images.find(image=>image.id===p.coverPhotoId)||images
+    .filter(image=>!(image.caption||'').toLowerCase().includes('close-up')).sort(byDate)[0]||images[0];
+}
+function plantCover(p,cls){
+  const best=cover(p);
+  return `<span class="${cls}">${best?photoTile(best.id):`<span class="photo-surface">${icon('leaf',25)}</span>`}</span>`;
 }
 function overview(){
-  const open=state.tasks.filter(t=>!t.done).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
-  const plan=sortedPestPlan()[0];
+  const open=state.tasks.filter(t=>!t.done&&!sessionTask(t)).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
+  const sections=sortedPestPlan();
+  const plan=sections.find(s=>tasksFor(s.id).some(t=>!t.done))||sections[0];
   const priority=state.pestChecks.filter(c=>c.status==='Priority').slice(0,3);
   return `<section class="hero daily-hero" aria-label="Today">
     <img class="hero-img" src="./plant-room-hero.webp" alt="">
     <div class="hero-copy"><h1>Plant Room</h1>
     ${btn('Quick log','quick','plus','primary')}${link('My plants','#plants','leaf','subtle')}</div></section>
     <div class="overview-grid">
-      <section class="panel daily-pests">${section('Pest control','bug',link('Open plan','#pests','','subtle mini'),'peach')}
+      <section class="panel daily-pests">${section('Pest control','bug',link('Open plan',route('pests',plan?.id),'','subtle mini'),'peach')}
       <p>${esc(plan?.summary||'Open the plan to review your plants.')}</p>
       <div class="tools">${priority.map(c=>link(plantName(c.plantId),route('plant',c.plantId),'','mini')).join('')}</div>
-      ${link('Plants to check','#pests/plants','leaf','mini')}</section>
+      ${link('Plant findings','#pests/plants','leaf','mini')}</section>
       <section class="panel">${section('Care plan','calendar',link('All tasks','#care','','subtle mini'),'lavender')}
       ${open.length?open.slice(0,4).map(t=>taskRow(t,true)).join(''):empty('No open tasks')}${btn('Add task','task-new','plus','subtle mini')}</section>
     </div>
-    <section class="section-gap">${section('My plants','',link('View collection','#plants','','subtle mini'))}<div class="collection-preview">${state.plants.slice(0,4).map(plantCard).join('')}</div></section>`;
+    <section class="section-gap">${section('My plants','',link('View collection','#plants','','subtle mini'))}<div class="collection-preview">${state.plants.filter(p=>p.status!=='Historical').slice(0,4).map(plantCard).join('')}</div></section>`;
 }
 function plantCard(p){
-  return `<a class="plant-card" href="${route('plant',p.id)}"><div class="plant-card-visual">${plantArt(p.art)}${p.status==='To review'||p.status==='Historical'?statusBadge(p.status):''}</div><div class="plant-card-body"><div class="plant-name">${esc(p.name)}</div><div class="scientific">${esc(scientificName(p))}</div></div></a>`;
+  return `<a class="plant-card" href="${route('plant',p.id)}">${plantCover(p,'plant-card-visual')}<div class="plant-card-body"><div class="plant-name">${esc(p.name)}</div><div class="scientific">${esc(scientificName(p))}</div></div></a>`;
 }
-function plantMatches(){
+function plantResults(id){
   const query=search.toLocaleLowerCase().trim();
-  return state.plants.filter(p=>{
-    const groupOK=selectedGroup==='All'||(selectedGroup==='To review'?p.status==='To review':p.group===selectedGroup);
-    return groupOK&&[p.name,scientificName(p),p.location,p.summary].some(x=>String(x||'').toLocaleLowerCase().includes(query));
-  });
+  const matches=state.plants.filter(p=>(p.status==='Historical')===archivePlants&&
+    [p.name,scientificName(p),p.location].some(x=>String(x||'').toLocaleLowerCase().includes(query))).sort(sortPlants);
+  return matches.map(p=>`<a class="plant-list-row" href="${route('plant',p.id)}" ${p.id===id?'aria-current="page"':''}>
+    <span>${esc(p.name)}</span>${icon('chevron',14)}</a>`).join('')||'<p class="muted plant-list-empty">No matching plants.</p>';
 }
-function plantResults(){
-  const matches=plantMatches();
-  return `<p class="result-count" aria-live="polite">${matches.length} ${matches.length===1?'plant':'plants'}</p>${matches.length?`<div class="plant-grid">${matches.map(plantCard).join('')}</div>`:empty('No matching plants','Try a different name, location or filter.')}`;
-}
-function plants(){
-  return pageIntro('My plants','',btn('Add plant','plant-new','plus','primary'))+
-    `<div class="tools"><label class="field-search">${icon('search',18)}<input data-filter="search" type="search" aria-label="Search plants" placeholder="Search plants…" value="${esc(search)}"></label>
-    ${['All',...groups,'To review'].map(g=>`<button type="button" class="pill" data-action="group" data-id="${esc(g)}" aria-pressed="${selectedGroup===g}">${esc(g)}</button>`).join('')}</div><div id="plant-results">${plantResults()}</div>`;
+function plants(id){
+  const p=plant(id);
+  return `<div class="plant-browser${p?' with-selection':''}">
+    <aside class="plant-directory" aria-label="My plants"><div class="plant-directory-head"><h1>My plants</h1>${btn('Add','plant-new','plus','mini')}</div>
+    <label class="field-search">${icon('search',18)}<input data-filter="search" type="search" aria-label="Search plants" placeholder="Search plants" value="${esc(search)}"></label>
+    <nav class="plant-list" id="plant-results" aria-label="${archivePlants?'Historical plants':'Current plants'}">${plantResults(p?.id)}</nav>
+    ${btn(archivePlants?'Show current plants':'Show historical plants','plant-archive','','subtle mini')}
+    </aside>
+    <div class="plant-detail">${p?profile(p):'<p class="plant-start muted">Select a plant to see its photos and details.</p>'}</div>
+    </div>`;
 }
 function recordRow(r,showPlant=true){
   return `<article class="timeline-item"><div class="timeline-meta">${badge(r.kind,['Pest','Treatment'].includes(r.kind)?'pest':'')}<small>${esc(dateLabel(r.date)||'Date unknown')}${showPlant&&r.plantId?' · <a href="'+route('plant',r.plantId)+'">'+esc(plantName(r.plantId))+'</a>':''}</small>${btn('Edit','record-edit','','subtle mini',r.id)}</div><h3>${esc(r.title)}</h3>${r.body?`<p>${esc(r.body)}</p>`:''}</article>`;
 }
-function profile(id){
-  const p=plant(id);
-  if(!p) return empty('Plant not found')+link('My plants','#plants','leaf');
+function profile(p){
+  const id=p.id;
   const log=state.records.filter(r=>r.plantId===id).sort(byDate);
   const tasks=state.tasks.filter(t=>t.plantId===id&&!t.done);
-  const images=state.photos.filter(f=>f.tags.includes(id)).sort(byDate);
-  return `${link('My plants','#plants','leaf','subtle mini')}<section class="profile-head">
-    <div class="profile-art">${plantArt(p.art)}</div><div><h1>${esc(p.name)}</h1><p class="lede">${esc(scientificName(p))}</p><div class="profile-status">${statusBadge(p.status)}${badge(p.group)}</div></div></section>
+  const images=state.photos.filter(f=>f.tags.includes(id));
+  return `<a class="button subtle mini plant-back" href="#plants">All plants</a><section class="profile-head">
+    ${plantCover(p,'profile-art')}<div><h1>${esc(p.name)}</h1><p class="lede">${esc(scientificName(p))}</p><div class="profile-status">${statusBadge(p.status)}${badge(p.group)}</div>${p.summary?`<p class="plant-summary">${esc(p.summary)}</p>`:''}</div></section>
     <div class="tools">${btn('Quick log','quick','plus','primary',id)}${btn('Add photo','photo-new','image','',id)}${btn('Add task','task-new','calendar','',id)}${btn('Edit plant','plant-edit','note','',id)}</div>
-    <div class="profile"><div class="stack"><section class="panel">${section('Photos','image')}${images.length?`<div class="photo-grid">${images.map(photoCard).join('')}</div>`:empty('No photos tagged')}</section>
+    <div class="profile"><div class="stack"><section class="panel">${section('Photos','image')}${gallery(images,id)}</section>
     <section class="panel"><details class="plant-history"><summary>History · ${log.length} entries</summary>${log.map(r=>recordRow(r,false)).join('')||empty('No observations yet')}</details></section></div>
     <div class="stack"><section class="panel">${section('Plant details','leaf')}<dl class="detail-list">
     <div><dt>Acquired</dt><dd>${esc(dateLabel(p.acquired)||p.acquiredApprox||'Unknown')}</dd></div>
     <div><dt>Location</dt><dd>${esc(p.location||'Unrecorded')}</dd></div>
-    <div><dt>Summary</dt><dd>${esc(p.summary||'No summary yet')}</dd></div>
     </dl></section><section class="panel">${section('Notes','note')}${p.notes?`<p class="preserve">${esc(p.notes)}</p>`:'<p class="muted">No notes yet.</p>'}</section>
     <section class="panel">${section('Open care tasks','calendar')}${tasks.map(t=>taskRow(t,true)).join('')||'<p class="muted">No open tasks.</p>'}</section></div></div>`;
 }
 function sortedPestPlan(){
   return [...state.pestPlan].sort((a,b)=>a.order-b.order);
 }
+function tasksFor(id){
+  return state.tasks.filter(t=>t.id.startsWith(sessionTaskPrefix+id+'-')).sort((a,b)=>a.id.localeCompare(b.id));
+}
 function pestPage(id){
   const plan=sortedPestPlan();
-  const first=plan[0]?.id;
-  const selected=plan.find(section=>section.id===(id||first));
-  const showPlants=id==='plants'||(!first&&!selected);
-  const newest=[...plan.map(s=>s.updatedOn),...state.pestChecks.map(c=>c.checked)].filter(Boolean).sort().at(-1);
-  const selectedId=showPlants?'plants':selected?.id||first||'plants';
-  const tabs=[...plan.map(s=>[s.id,s.title])];
-  tabs.splice(first?1:0,0,['plants','Plants to check']);
+  const first=plan.find(item=>tasksFor(item.id).some(t=>!t.done))||plan[0];
+  const selected=plan.find(section=>section.id===id)||first;
+  const showPlants=id==='plants'||!first;
+  const tabs=[...plan.map(s=>[s.id,s.title]),['plants','Plant findings']];
+  const active=showPlants?'plants':selected.id;
   return `
-  <section class="pest-header">
-    <div><p class="pest-date">${newest?'Last updated '+esc(dateLabel(newest)):'Care plan'}</p><h1>Pest control</h1>
-    <p>Room-wide checks and treatment plan</p></div>
-    ${plantArt('alocasia')}
-  </section>
-  <nav class="pest-nav" aria-label="Pest control sections">
-    ${tabs.map(([k,title])=>`<a class="pill" href="${route('pests',k)}" ${k===selectedId?'aria-current="page"':''}>${esc(title)}</a>`).join('')}
+  <section class="pest-header"><div><h1>Pest control</h1><p>Thrips treatment sessions</p></div></section>
+  <nav class="pest-nav" aria-label="Treatment sessions">
+    ${tabs.map(([k,title])=>`<a class="pill" href="${route('pests',k)}" ${k===active?'aria-current="page"':''}>${esc(title)}</a>`).join('')}
   </nav>
-  ${showPlants?pestPlantList():pestSection(selected||plan[0])}
+  ${showPlants?pestPlantList():pestSection(selected,plan)}
   <div class="tools pest-history">${link('Pest history','#history/pests','history','subtle')}${btn('Log treatment or sighting','pest-new','plus','subtle')}</div>`;
 }
-function pestSection(item){
-  if(!item)return empty('No pest plan yet');
+function pestSection(item,plan){
   const steps=item.steps.split('\n').filter(Boolean);
+  const tasks=tasksFor(item.id);
   let source='';
-  try{if(new URL(item.source).protocol==='https:') source=item.source;}catch{}
+  try{if(new URL(item.source).protocol==='https:')source=item.source;}catch{}
+  const next=plan[plan.indexOf(item)+1];
   return `<section class="panel pest-plan">
     ${section(item.title,'bug',btn('Edit','pest-plan-edit','','subtle mini',item.id),'peach')}
     <p class="pest-summary">${esc(item.summary)}</p>
-    <ol class="pest-steps">${steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol>
-    <div class="tools">${item.id==='now'?link('Plants to check','#pests/plants','leaf','primary'):''}
-    ${source?link('Reference',source,'link','subtle mini',true):''}</div>
+    ${tasks.length?`<div class="session-checklist"><div class="session-checklist-head"><h3>Checklist</h3><span>${tasks.filter(t=>t.done).length} of ${tasks.length} done</span></div>
+      ${tasks.map(t=>`<div class="session-task">
+        <button type="button" class="task-check" aria-pressed="${t.done}" aria-label="${t.done?'Reopen':'Complete'} ${esc(t.title)}" data-action="task-toggle" data-id="${esc(t.id)}">${t.done?icon('check',17):''}</button>
+        <div><strong>${esc(t.title)}</strong><p>${esc(t.note)}</p></div>
+      </div>`).join('')}</div>`:''}
+    <details class="session-details" ${tasks.length?'':'open'}><summary>How to do it</summary><ol class="pest-steps">${steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol></details>
+    <div class="tools">${next?link(next.title,route('pests',next.id),'chevron','mini'):''}
+    ${source?link('Ladybird guide',source,'link','subtle mini',true):''}</div>
   </section>`;
 }
 const checkStatuses=['Priority','Check','Suspected','Monitor','Clear'];
 function pestPlantList(){
   const checks=[...state.pestChecks].sort((a,b)=>checkStatuses.indexOf(a.status)-checkStatuses.indexOf(b.status));
   return `<section class="pest-plants">
-    ${section('Plants to check','leaf',btn('Add plant check','pest-check-new','plus',''))}
+    ${section('Plant findings','leaf',btn('Add plant check','pest-check-new','plus',''))}
     <div class="pest-cards">${checks.map(c=>`<article class="panel pest-plant">
       <div class="pest-plant-head">${pin(plant(c.plantId))}<div><h3><a href="${route('plant',c.plantId)}">${esc(plantName(c.plantId))}</a></h3><p>${esc(c.issue)}</p></div>
         ${badge(c.status,c.status==='Priority'?'pest':c.status==='Suspected'?'review':'')}</div>
-      <p>${esc(c.evidence)}</p><p class="pest-next"><strong>Next check</strong> ${esc(c.next||'Add a next step')}</p>
+      <p>${esc(c.evidence)}</p><p class="pest-next"><strong>Follow-up</strong> ${esc(c.next||'Add a next step')}</p>
       <footer><small>${esc(dateLabel(c.checked)||'Date unknown')}</small>${btn('Update','pest-check-edit','','subtle mini',c.id)}</footer>
     </article>`).join('')||empty('No plants added')}</div></section>`;
 }
@@ -245,22 +267,34 @@ function taskRow(t,compact=false){
   ${!compact?`${t.note?`<p class="preserve muted">${esc(t.note)}</p>`:''}<div class="task-buttons">${btn('Edit','task-edit','','subtle mini',t.id)}${t.todoistId ? badge('Sent to Todoist') : !t.done ? btn(todoist?'Send to Todoist':'Copy for Todoist',todoist?'todoist-send':'todoist-copy','link','mini',t.id):''}</div>`:''}</div></div>`;
 }
 function care(){
-  const tasks=state.tasks.filter(t=>careFilter==='All'||(careFilter==='Done'?t.done:!t.done)).sort((a,b)=>String(a.due||'9999').localeCompare(b.due||'9999'));
+  const tasks=state.tasks.filter(t=>!sessionTask(t)&&(careFilter==='All'||(careFilter==='Done'?t.done:!t.done))).sort((a,b)=>String(a.due||'9999').localeCompare(b.due||'9999'));
   return pageIntro('Care plan','Keep track of the jobs that need doing next.',(todoistProject?link('Open Plants in Todoist',todoistProject,'link','',true):'')+btn('Add care task','task-new','plus','primary'))+
   `<div class="tools">${['Open','Done','All'].map(f=>`<button type="button" class="pill" data-action="care-filter" data-id="${f}" aria-pressed="${f===careFilter}">${f}</button>`).join('')}</div>
   <div class="panel">${tasks.map(t=>taskRow(t)).join('')||empty('No tasks to show','Add a care task to keep it on the list.')}</div>`;
 }
 function photoCard(p){
-  return `<article class="photo-card"><button type="button" class="photo-trigger" data-action="photo-edit" data-id="${esc(p.id)}" aria-label="Open photo ${esc(p.caption||dateLabel(photoTime(p)))}"><img data-photo="${esc(p.id)}" alt="${esc(p.caption||'Plant photo')}" loading="lazy" data-preview></button>
-    <footer><strong>${esc(p.caption||'Plant photo')}</strong><div class="scientific">${esc(dateLabel(photoTime(p)))}</div><div class="photo-tags">
-    ${p.tags.map(id=>plant(id)?`<a class="badge" href="${route('plant',id)}">${esc(plantName(id))}</a>`:'').join('')||badge('Untagged','historical')}</div></footer></article>`;
+  const date=dateLabel(photoTime(p));
+  return `<button type="button" class="photo-card" data-action="photo-edit" data-id="${esc(p.id)}" aria-label="${esc(date?'Open photo from '+date:'Open undated photo')}">
+    ${photoTile(p.id)}${date?`<time datetime="${esc(p.date)}">${esc(date)}</time>`:'<span class="undated">Date unknown</span>'}</button>`;
+}
+function gallery(images,plantId=''){
+  if(!images.length)return '<p class="muted">No photos here.</p>';
+  const sorted=[...images].sort((a,b)=>{
+    if(!a.date||!b.date)return Number(!a.date)-Number(!b.date);
+    return photoOrder==='newest'?b.date.localeCompare(a.date):a.date.localeCompare(b.date);
+  });
+  const shown=sorted.slice(0,photoLimit);
+  return `<div class="photo-controls"><span>${images.length} ${images.length===1?'photo':'photos'}</span>
+    <label><span class="sr-only">Sort photos</span><select data-filter="photo-order">${option('newest','Newest first',photoOrder)}${option('oldest','Oldest first',photoOrder)}</select></label></div>
+    <div class="photo-grid" data-gallery-plant="${esc(plantId)}">${shown.map(photoCard).join('')}</div>
+    ${images.length>shown.length?`<div class="tools">${btn('Show more photos','more-photos','','mini')}</div>`:''}`;
 }
 function photos(){
-  const images=state.photos.filter(p=>!photoFilter||(photoFilter==='untagged'?!p.tags.length:p.tags.includes(photoFilter))).sort(byDate);
-  return pageIntro('Photos','Upload a photo once and tag every plant it shows.',btn('Add photo','photo-new','plus','primary'))+
+  const images=state.photos.filter(p=>!photoFilter||(photoFilter==='untagged'?!p.tags.length:p.tags.includes(photoFilter)));
+  return pageIntro('Photos','',btn('Add photo','photo-new','plus','primary',plant(photoFilter)?photoFilter:''))+
   `<div class="tools"><label class="field-label">Filter by plant<select data-filter="photos"><option value="">All photos</option><option value="untagged" ${photoFilter==='untagged'?'selected':''}>Untagged</option>
-  ${state.plants.map(p=>`<option value="${esc(p.id)}" ${photoFilter===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label></div>
-  ${images.length?`<div class="photo-grid">${images.map(photoCard).join('')}</div>`:empty('No photos here','Add a picture from your phone or computer. You can fill in the tags now or later.','pothos')}`;
+  ${[...state.plants].sort(sortPlants).map(p=>option(p.id,p.name,photoFilter)).join('')}</select></label></div>
+  ${gallery(images,plant(photoFilter)?photoFilter:'')}`;
 }
 function guides(){
   const cards=[
@@ -301,9 +335,10 @@ function select(label,name,values,current,required=false){
   return `<label>${label}<select name="${name}" ${required?'required':''}>${values.map(x=>Array.isArray(x)?option(...x,current):option(x,x,current)).join('')}</select></label>`;
 }
 const plantOptions=()=>[['','Collection-wide'],...state.plants.map(p=>[p.id,p.name])];
-function editor(title,content,commit,remove){
+function editor(title,content,commit,remove,layout=''){
   if(dialog.open) return;
   previousFocus=document.activeElement;
+  dialog.className=layout;
   dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><button class="button icon-only" type="button" data-action="close" aria-label="Close">${icon('close',18)}</button></div>
   <form>${content}<p class="form-error" role="alert" hidden></p><div class="dialog-footer">${remove?btn('Remove','remove','','subtle'):''}
   ${btn('Cancel','close')}<button class="button primary" type="submit">Save</button></div></form>`;
@@ -354,10 +389,9 @@ function plantForm(p){
     `<div class="split-fields">${select('Group','group',groups,p?.group||'Houseplants')}${select('Status','status',statuses,p?.status||'Recorded')}</div>`+
     field('Location','location',p?.location,'text',120)+
     `<div class="split-fields">${field('Acquired date','acquired',p?.acquired,'date')}${field('Approximate date or period','acquiredApprox',p?.acquiredApprox,'text',80)}</div>`+
-    select('Illustration','art',artNames.map(x=>[x,state.plants.find(p=>p.art===x)?.name||x]),p?.art||'basil')+
     field('Short summary','summary',p?.summary,'text',240)+area('Notes','notes',p?.notes),
     async form=>{
-      const item={id,...values(form,fields)};
+      const item={id,...values(form,fields),art:p?.art||'basil',...(pagesEdition&&p?.coverPhotoId?{coverPhotoId:p.coverPhotoId}:{})};
       if(!item.name) throw new Error('Enter a plant name.');
       await change('plants',id,item);
       if(!p) location.hash=route('plant',id);
@@ -399,18 +433,25 @@ function taskForm(t,plantId=''){
 function photoForm(p,plantId=''){
   const id=p?.id??crypto.randomUUID();
   const tags=p?.tags??(plantId?[plantId]:[]);
+  const coverPlant=pagesEdition&&p?.tags.includes(plantId)?plant(plantId):null;
   let uploadedFile;
-  const checks=state.plants.map(x=>`<label><input type="checkbox" name="tags" value="${esc(x.id)}" ${tags.includes(x.id)?'checked':''}>${esc(x.name)}</label>`).join('');
-  editor(p?'Photo and plant tags':'Add photo',
-    (p?`<div><img class="photo-full" data-photo="${esc(id)}" alt="${esc(p.caption||'Plant photo')}"><a class="button subtle mini" data-full-size target="_blank" rel="noopener" hidden>Open full size</a></div>`:
-      '<label>Image<input name="image" type="file" accept="image/*" required></label><p class="help">JPEG, PNG and WebP work across devices. The app saves a smaller copy for your gallery.</p>')+
-    field('Caption','caption',p?.caption,'text',160)+field('Date taken','date',p?.date,'date')+
-    `<fieldset><legend>Plant tags</legend><div class="tag-select">${checks||'<span class="help">Add a plant to use tags.</span>'}</div></fieldset>`,
+  const choices=[...state.plants].sort((a,b)=>Number(tags.includes(b.id))-Number(tags.includes(a.id))||sortPlants(a,b));
+  const checks=choices.map(x=>`<label data-tag-name="${esc(x.name.toLocaleLowerCase())}"><input type="checkbox" name="tags" value="${esc(x.id)}" ${tags.includes(x.id)?'checked':''}><span>${esc(x.name)}${x.status==='Historical'?' · Historical':''}</span></label>`).join('');
+  editor(p?'Photo':'Add photo',
+    `<div class="photo-editor-layout"><div class="photo-editor-main">
+      ${p?`<div class="photo-editor-preview">${photoTile(id)}</div>
+        <div class="tools">${btn('Open full size','photo-original','image','mini',id)}
+        ${coverPlant&&coverPlant.coverPhotoId!==id?btn('Use as cover','photo-cover','leaf','mini',id):''}</div>`:
+      '<label>Image<input name="image" type="file" accept="image/*" required></label>'}
+      ${field('Date taken','date',p?.date,'date')}</div>
+    <fieldset class="tag-field"><legend>Plant tags</legend>
+    <label class="field-search">${icon('search',17)}<input type="search" data-tag-search aria-label="Search plant tags" placeholder="Search plants"></label>
+    <div class="tag-select">${checks||'<span class="help">Add a plant to use tags.</span>'}</div></fieldset></div>`,
     async form=>{
-      const item={id,...values(form,['caption','date']),tags:form.getAll('tags'),addedAt:p?.addedAt||new Date().toISOString()};
+      const item={id,caption:p?.caption||'',...values(form,['date']),tags:form.getAll('tags'),addedAt:p?.addedAt||new Date().toISOString()};
       if(!p){
         const file=form.get('image');
-        if(!file?.size) throw new Error('Select a photo.');
+        if(!file?.size)throw new Error('Select a photo.');
         const signature=[file.name,file.size,file.lastModified].join(':');
         if(uploadedFile!==signature){
           const photo=await optimisePhoto(file);
@@ -422,7 +463,8 @@ function photoForm(p,plantId=''){
       await change('photos',id,item);
       return 'Photo saved';
     },
-    p&& (async()=>{await change('photos',id,null,true);await removeLocalPhoto(id).catch(()=>{});return 'Photo removed';})
+    p&&(async()=>{await change('photos',id,null,true);await removeLocalPhoto(id).catch(()=>{});return 'Photo removed';}),
+    'photo-editor'
   );
 }
 function ideaForm(i){
@@ -519,7 +561,7 @@ async function devices(){
       const device=result.devices.find(d=>d.id===id);
       if(!device) throw new Error('Select a browser.');
       await rpc('revoke',{id});
-      if(device.current){clearPairing();state=null;loadError='';}
+      if(device.current){clearPairing();clearPhotoPreviews();state=null;loadError='';}
       return 'Browser access removed';
     });
   dialog.querySelector('[type=submit]').textContent='Revoke access';
@@ -569,7 +611,7 @@ async function openState(){
     state=result.state;
     todoist=result.todoist;
     todoistProject=result.todoistProject??defaultTodoistProject;
-  }catch(error){if(error instanceof PairingError){clearPairing();state=null;}loadError=error.message;}
+  }catch(error){if(error instanceof PairingError){clearPairing();clearPhotoPreviews();state=null;}loadError=error.message;}
   render();
 }
 const actions={
@@ -579,21 +621,47 @@ const actions={
     el.setAttribute('aria-expanded',String(mobileOpen));
   },
   refresh:openState,pair:pairForm,devices,
-  forget:()=>{clearPairing();state=null;loadError='';render();},
+  forget:()=>{clearPairing();clearPhotoPreviews();state=null;loadError='';render();},
   quick:quickForm,'pest-plan-edit':id=>pestPlanForm(find('pestPlan',id)),
   'pest-check-new':()=>pestCheckForm(),'pest-check-edit':id=>pestCheckForm(find('pestChecks',id)),
   'plant-new':()=>plantForm(), 'plant-edit':id=>plantForm(plant(id)),
   'record-new':id=>recordForm(null,id), 'pest-new':()=>recordForm(null,'',true), 'record-edit':id=>recordForm(find('records',id)),
   'task-new':id=>taskForm(null,id), 'task-edit':id=>taskForm(find('tasks',id)),
-  'photo-new':id=>photoForm(null,id), 'photo-edit':id=>photoForm(find('photos',id)),
+  'photo-new':id=>photoForm(null,id),
+  'photo-edit':(id,button)=>photoForm(find('photos',id),button.closest('[data-gallery-plant]')?.dataset.galleryPlant),
+  'photo-original':async(id,button)=>{
+    const label=button.querySelector('span');
+    label.textContent='Loading full size…';
+    let url;
+    try{url=await photoURL(id);}finally{label.textContent='Open full size';}
+    if(!url||!button.isConnected||!dialog.open||button.closest('form')!==dialog.querySelector('form'))return;
+    const preview=dialog.querySelector('.photo-editor-preview');
+    showPreview(preview.querySelector('img'),url);
+    preview.classList.add('full-resolution');
+    button.outerHTML=link('Full-size file',url,'link','mini',true);
+  },
+  'photo-cover':async id=>{
+    const p=plant(currentRoute()[0]==='plant'?currentRoute()[1]:photoFilter);
+    const image=find('photos',id);
+    if(!p||!image?.tags.includes(p.id))return;
+    await change('plants',p.id,{...p,coverPhotoId:id});
+    dialog.close();
+    render();
+    notify('Cover photo saved');
+  },
+  'more-photos':()=>{
+    photoLimit+=24;
+    render();
+  },
   'supply-new':()=>supplyForm(), 'supply-edit':id=>supplyForm(find('supplies',id)),
   idea:()=>ideaForm(), 'idea-edit':id=>ideaForm(find('ideas',id)),
-  group:id=>{selectedGroup=id;render();shell.querySelectorAll('[data-action="group"]').forEach(b=>{if(b.dataset.id===id)b.focus();});},
-  'review-filter':()=>{selectedGroup='To review';search='';},
+  'plant-archive':()=>{archivePlants=!archivePlants;search='';render();},
   'care-filter':id=>{careFilter=id;render();shell.querySelectorAll('[data-action="care-filter"]').forEach(b=>{if(b.dataset.id===id)b.focus();});},
   export:()=>exportData(false), 'export-all':()=>exportData(true),
   'task-toggle':async id=>{
     const t=find('tasks',id);
+    const section=t.id.slice(sessionTaskPrefix.length).replace(/-\d+$/,'');
+    if(sessionTask(t)&&currentRoute()[0]==='pests'&&!currentRoute()[1])history.replaceState(null,'',route('pests',section));
     await change('tasks',id,{...t,done:!t.done});
     render();
     notify(t.done?'Task reopened':'Task completed');
@@ -617,18 +685,26 @@ document.addEventListener('click',async e=>{
 shell.addEventListener('input',e=>{
   if(e.target.dataset.filter==='search'){
     search=e.target.value;
-    shell.querySelector('#plant-results').innerHTML=plantResults();
+    shell.querySelector('#plant-results').innerHTML=plantResults(currentRoute()[0]==='plant'?currentRoute()[1]:'');
   }
 });
 shell.addEventListener('change',e=>{
-  if(e.target.dataset.filter==='photos'){
-    photoFilter=e.target.value;
-    render();
-    shell.querySelector('[data-filter="photos"]').focus();
-  }
+  const filter=e.target.dataset.filter;
+  if(!['photos','photo-order'].includes(filter))return;
+  if(filter==='photos')photoFilter=e.target.value;
+  else photoOrder=e.target.value;
+  photoLimit=24;
+  render();
+  shell.querySelector('[data-filter="'+filter+'"]').focus();
+});
+dialog.addEventListener('input',e=>{
+  if(!e.target.matches('[data-tag-search]'))return;
+  const query=e.target.value.toLocaleLowerCase().trim();
+  for(const tag of dialog.querySelectorAll('[data-tag-name]'))tag.hidden=!tag.dataset.tagName.includes(query);
 });
 function enterPage(){
   mobileOpen=false;
+  photoLimit=24;
   render();
   window.scrollTo({top:0,behavior:'instant'});
   document.querySelector('#main')?.focus({preventScroll:true});
@@ -648,7 +724,7 @@ window.addEventListener('focus',async()=>{
       todoistProject=result.todoistProject??defaultTodoistProject;
       render();
     }
-  }catch(error){if(error instanceof PairingError){clearPairing();state=null;loadError=error.message;render();}}
+  }catch(error){if(error instanceof PairingError){clearPairing();clearPhotoPreviews();state=null;loadError=error.message;render();}}
 });
 render();
 openState();

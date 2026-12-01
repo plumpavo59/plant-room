@@ -1,6 +1,6 @@
-import { hosted, pagesEdition } from './config.js';
+import { hosted, pagesEdition } from './config.js?v=1.3.0';
 const seed = {};
-import { rpc } from './pairing.js';
+import { rpc } from './pairing.js?v=1.3.0';
 
 
 const cacheKey = 'plant-room:1';
@@ -81,14 +81,57 @@ export async function removeLocalPhoto(id) {
   }
 }
 const photoURLs=new Map();
-export async function photoURL(id,thumbnail=false) {
-  if (hosted) return './api/photo/' + id;
-  const key=pagesEdition&&thumbnail?'preview:'+id:id;
-  if (!photoURLs.has(key)) {
-    const blob=await photoBlob(id,thumbnail);
-    if (blob) photoURLs.set(key,URL.createObjectURL(blob));
+const previewRequests=new Map();
+function photoURLFor(key,blob){
+  if(!blob)return undefined;
+  const old=photoURLs.get(key);
+  if(old)return old;
+  const url=URL.createObjectURL(blob);
+  photoURLs.set(key,url);
+  if(photoURLs.size>128){
+    const [first,expired]=photoURLs.entries().next().value;
+    photoURLs.delete(first);
+    URL.revokeObjectURL(expired);
   }
-  return photoURLs.get(key);
+  return url;
+}
+export function clearPhotoPreviews(){
+  for(const url of photoURLs.values())URL.revokeObjectURL(url);
+  photoURLs.clear();
+  previewRequests.clear();
+}
+export async function photoPreviews(ids){
+  const unique=[...new Set(ids)];
+  if(!pagesEdition){
+    const matches=await Promise.allSettled(unique.map(async id=>[id,await photoURL(id)]));
+    return new Map(matches.filter(value=>value.status==='fulfilled').map(value=>value.value));
+  }
+  const needed=unique.filter(id=>!photoURLs.has('preview:'+id)&&!previewRequests.has(id));
+  if(needed.length){
+    const batch=rpc('photo-previews',{ids:needed}).then(r=>new Map(r.photos.map(photo=>[photo.id,photo])))
+      .catch(async error=>{
+        if(error.message!=='Unknown Plant Room action.')return new Map();
+        const replies=await Promise.allSettled(needed.map(async id=>[id,await rpc('photo',{id,thumbnail:true})]));
+        return new Map(replies.filter(value=>value.status==='fulfilled').map(value=>value.value));
+      });
+    for(const id of needed){
+      const key='preview:'+id;
+      const pending=batch.then(result=>{
+        const photo=result.get(id);
+        if(previewRequests.get(id)===pending&&photo)return photoURLFor(key,photoBytes(photo));
+      }).finally(()=>{
+        if(previewRequests.get(id)===pending)previewRequests.delete(id);
+      });
+      previewRequests.set(id,pending);
+    }
+  }
+  const matches=await Promise.allSettled(unique.map(async id=>[id,photoURLs.get('preview:'+id)||await previewRequests.get(id)]));
+  return new Map(matches.filter(value=>value.status==='fulfilled').map(value=>value.value));
+}
+export async function photoURL(id,thumbnail=false){
+  if(hosted)return './api/photo/'+id;
+  if(pagesEdition&&thumbnail)return (await photoPreviews([id])).get(id);
+  return photoURLs.get(id)||photoURLFor(id,await photoBlob(id));
 }
 export async function writePhoto(item,blob) {
   const data=await new Promise((resolve,reject)=>{
@@ -99,11 +142,11 @@ export async function writePhoto(item,blob) {
   });
   return (await rpc('upload',{item,image:data})).state;
 }
+function photoBytes({image,mimeType}){
+  return new Blob([Uint8Array.from(atob(image),c=>c.charCodeAt(0))],{type:/^image\/(jpeg|png|webp|gif)$/.test(mimeType)?mimeType:'image/jpeg'});
+}
 export async function photoBlob(id,thumbnail=false) {
-  if(pagesEdition){
-    const {image,mimeType}=await rpc('photo',{id,thumbnail});
-    return new Blob([Uint8Array.from(atob(image),c=>c.charCodeAt(0))],{type:/^image\/(jpeg|png|webp|gif)$/.test(mimeType)?mimeType:'image/jpeg'});
-  }
+  if(pagesEdition)return photoBytes(await rpc('photo',{id,thumbnail}));
   return hosted ? (await api('photo/'+id)).blob() : browserPhoto('get',id);
 }
 export async function optimisePhoto(file) {
